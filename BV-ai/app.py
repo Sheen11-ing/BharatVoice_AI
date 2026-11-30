@@ -1,5 +1,58 @@
 
 import streamlit as st
+from openai import OpenAI
+
+st.divider()
+st.subheader("🎙️ Patient Voice Assistant")
+
+language = st.selectbox(
+    "Select your language",
+    ["Gujarati", "Hindi", "English"]
+)
+
+st.write("Speak your health concern below.")
+
+audio = st.audio_input("Start Recording")
+
+if audio:
+    st.audio(audio)
+
+    if st.button("Convert Speech to Text"):
+        try:
+            client = OpenAI(
+                api_key=st.secrets["OPENAI_API_KEY"]
+            )
+
+            with st.spinner("Listening and converting..."):
+                result = client.audio.transcriptions.create(
+                    model="whisper-1",
+                    file=("patient_audio.wav", audio, "audio/wav"),
+                    language={
+                        "Gujarati": "gu",
+                        "Hindi": "hi",
+                        "English": "en"
+                    }[language]
+                )
+
+            transcript = result.text
+
+            st.success("Speech converted successfully!")
+
+            corrected_text = st.text_area(
+                "Review and edit your transcript",
+                value=transcript,
+                height=150,
+                key="patient_transcript"
+            )
+
+            if st.button("Confirm Patient Message"):
+                st.session_state["confirmed_message"] = corrected_text
+                st.success("Patient message confirmed!")
+
+        except Exception as e:
+            st.error(f"Transcription failed: {e}")
+
+import streamlit as st
 
 st.set_page_config(
     page_title="BharatVoice AI",
