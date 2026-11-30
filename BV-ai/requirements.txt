@@ -1,13 +1,8 @@
-
 streamlit
-openai
-python-dotenv
 SpeechRecognition
 deep-translator
 Pillow
 gTTS
 pandas
 requests
-fastapi
-uvicorn
-python-multipart
+python-dotenv
