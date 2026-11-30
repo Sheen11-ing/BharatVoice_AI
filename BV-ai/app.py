@@ -1,7 +1,7 @@
 
 import streamlit as st
 import speech_recognition as sr
-from deep_translator import GoogleTranslator
+from deep_translator import GoogleTranslator, MyMemoryTranslator
 
 # ---------------- PAGE CONFIG ----------------
 
@@ -21,7 +21,7 @@ st.markdown("""
 h1, h2, h3 {
     color: #303030;
 }
-.stButton>button {
+.stButton > button {
     background-color: #f5c518;
     color: #222;
     border-radius: 12px;
@@ -29,7 +29,7 @@ h1, h2, h3 {
     font-weight: bold;
     min-height: 45px;
 }
-.stButton>button:hover {
+.stButton > button:hover {
     background-color: #e6b400;
     color: black;
 }
@@ -51,8 +51,8 @@ st.caption("From Voice to Vision to Understanding")
 st.success("● Multilingual Healthcare Communication Assistant")
 
 st.write(
-    "Helping patients communicate their health concerns "
-    "in their preferred language."
+    "Breaking language barriers in healthcare "
+    "through accessible voice-first communication."
 )
 
 st.divider()
@@ -75,23 +75,23 @@ with col2:
     )
 
 languages = {
-    "Gujarati": "gu",
-    "Hindi": "hi",
-    "English": "en"
+    "Gujarati": {"code": "gu", "speech": "gu-IN"},
+    "Hindi": {"code": "hi", "speech": "hi-IN"},
+    "English": {"code": "en", "speech": "en-IN"}
 }
 
 language = st.selectbox(
-    "🗣️ Choose your preferred language",
+    "🗣️ Select Preferred Language",
     list(languages.keys())
 )
 
 st.divider()
 
-# ---------------- VOICE INPUT ----------------
+# ---------------- VOICE INTAKE ----------------
 
 st.header("🎙️ Patient Voice Intake")
 
-st.write("Speak naturally or type your symptoms.")
+st.write("Speak naturally or type your symptoms below.")
 
 audio = st.audio_input("🎤 Record your symptoms")
 
@@ -111,11 +111,7 @@ if audio is not None:
 
                 transcript = recognizer.recognize_google(
                     sound,
-                    language={
-                        "Gujarati": "gu-IN",
-                        "Hindi": "hi-IN",
-                        "English": "en-IN"
-                    }[language]
+                    language=languages[language]["speech"]
                 )
 
                 st.session_state.transcript = transcript
@@ -127,13 +123,15 @@ if audio is not None:
             st.error("Speech unclear. Please repeat slowly.")
 
         except Exception as e:
-            st.error(f"Audio error: {e}")
+            st.error(f"Voice recognition error: {e}")
 
 # ---------------- TEXT INPUT ----------------
 
+st.subheader("⌨️ Type Symptoms")
+
 typed_text = st.text_area(
-    "⌨️ Or type your symptoms",
-    placeholder="Enter your symptoms here..."
+    "Enter your symptoms",
+    placeholder="Example: My stomach has been hurting for two days..."
 )
 
 if st.button("Submit Patient Information"):
@@ -146,66 +144,104 @@ if st.button("Submit Patient Information"):
     elif not st.session_state.transcript:
         st.warning("Please record or type your symptoms.")
 
-# ---------------- ORIGINAL TEXT ----------------
+# ---------------- TRANSCRIPT ----------------
 
 if st.session_state.transcript:
+
+    st.divider()
 
     st.subheader("📝 Original Patient Transcript")
     st.info(st.session_state.transcript)
 
-    # ---------------- FREE TRANSLATION ----------------
+    # ---------------- TRANSLATION ----------------
 
     if st.button("🌐 Translate to English"):
 
+        text = st.session_state.transcript.strip()
+
         if language == "English":
-            st.session_state.english = st.session_state.transcript
+            st.session_state.english = text
 
         else:
+
+            source_code = languages[language]["code"]
+
             try:
-                with st.spinner("Translating..."):
+                with st.spinner("Translating your message..."):
 
-                    translator = GoogleTranslator(
-                        source="auto",
-                        target="en"
-                    )
+                    result = None
 
-                    result = translator.translate(
-                        st.session_state.transcript
-                    )
+                    # First translation service
+                    try:
+                        result = GoogleTranslator(
+                            source=source_code,
+                            target="en"
+                        ).translate(text)
+                    except Exception:
+                        pass
+
+                    # Backup translation service
+                    if not result:
+                        try:
+                            result = MyMemoryTranslator(
+                                source=source_code,
+                                target="en"
+                            ).translate(text)
+                        except Exception:
+                            pass
 
                     if result:
                         st.session_state.english = result
                         st.success("Translation completed!")
 
                     else:
-                        st.error("Translation returned empty text.")
+                        st.error(
+                            "Translation services are unavailable. "
+                            "Please try again later or enter English text."
+                        )
 
             except Exception:
-                st.error(
-                    "Translation service is temporarily unavailable. "
-                    "Please try again or use the English input."
-                )
+                st.error("Translation temporarily unavailable.")
 
-# ---------------- TRANSLATED OUTPUT ----------------
+# ---------------- ENGLISH OUTPUT ----------------
 
 if st.session_state.english:
+
+    st.divider()
 
     st.subheader("🌐 English Translation")
     st.success(st.session_state.english)
 
     st.caption(
-        "Translation of patient-reported information. "
+        "Patient-reported information translated into English. "
         "Doctor verification is required."
     )
+
+# ---------------- DOCTOR REVIEW ----------------
+
+st.divider()
+
+st.header("👨‍⚕️ Doctor Review")
+
+st.info(
+    "Translated information should be reviewed and confirmed "
+    "by a qualified healthcare professional."
+)
+
+if st.session_state.english:
+
+    if st.button("Confirm Doctor Review"):
+        st.success("Demo review confirmation recorded in this session.")
 
 # ---------------- FOOTER ----------------
 
 st.divider()
 
 st.caption(
-    "BharatVoice AI | Accessible Healthcare Communication 🇮🇳"
+    "🇮🇳 BharatVoice AI | Accessible Multilingual Healthcare Communication"
 )
 
 st.caption(
-    "Demo only. Not a diagnostic or prescription tool."
+    "Hackathon prototype only. No diagnosis or prescriptions."
 )
+
