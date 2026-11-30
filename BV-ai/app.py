@@ -91,7 +91,9 @@ st.header("Patient Communication")
 
 language = st.selectbox(
     "Select your language",
-    ["Gujarati", "Hindi", "English"]
+    ["Gujarati", "Hindi", "English"],
+    key="patient_voice_language"
+
 )
 
 st.write("Selected language:", language)
