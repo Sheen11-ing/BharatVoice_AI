@@ -1,3 +1,4 @@
+
 streamlit
 fastapi
 uvicorn
@@ -8,5 +9,3 @@ deep-translator
 SpeechRecognition
 Pillow
 gTTS
-pandas
-openai
