@@ -1,318 +1,204 @@
 
+import os
 import streamlit as st
+import speech_recognition as sr
 from openai import OpenAI
-import base64
+from dotenv import load_dotenv
 
-# ---------------- PAGE CONFIG ----------------
+# ---------------- CONFIGURATION ----------------
+
+load_dotenv()
+
 st.set_page_config(
     page_title="BharatVoice AI",
     page_icon="🇮🇳",
     layout="wide"
 )
 
+# Read API key from Streamlit Cloud Secrets or local .env
+try:
+    API_KEY = st.secrets.get("OPENAI_API_KEY", "")
+except Exception:
+    API_KEY = ""
+
+if not API_KEY:
+    API_KEY = os.getenv("OPENAI_API_KEY", "")
+
 # ---------------- DESIGN ----------------
+
 st.markdown("""
 <style>
 .stApp {
     background-color: #fffdf5;
+    color: #252525;
 }
+
 h1, h2, h3 {
-    color: #a87900;
+    color: #252525;
 }
+
 .stButton > button {
-    background-color: #f5c542;
-    color: black;
+    background-color: #f5c518;
+    color: #222222;
     border-radius: 10px;
     border: none;
     font-weight: bold;
+    min-height: 45px;
 }
+
+.stButton > button:hover {
+    background-color: #e6b400;
+    color: black;
+}
+
+div[data-testid="stMetric"] {
+    background-color: #fff5cc;
+    padding: 15px;
+    border-radius: 12px;
+}
+
 </style>
 """, unsafe_allow_html=True)
 
+# ---------------- SESSION STATE ----------------
 
-# ---------------- API CLIENT ----------------
-def get_client():
-    try:
-        return OpenAI(api_key=st.secrets["OPENAI_API_KEY"])
-    except Exception:
-        st.error("API key missing. Add OPENAI_API_KEY in Streamlit Secrets.")
-        return None
+if "transcript" not in st.session_state:
+    st.session_state.transcript = ""
 
+if "english" not in st.session_state:
+    st.session_state.english = ""
 
 # ---------------- HEADER ----------------
+
 st.title("🇮🇳 BharatVoice AI")
-st.subheader("Breaking Language Barriers in Healthcare")
+st.caption("From Voice to Vision to Understanding")
 
-st.write(
-    "A multilingual, voice-first healthcare "
-    "communication assistant for India."
-)
+st.success("● Multilingual Healthcare Communication Assistant")
 
-st.info(
-    "Communicate with healthcare providers in your "
-    "preferred language. All medical information "
-    "requires doctor verification."
-)
+st.markdown("""
+Helping patients communicate their health concerns
+in their preferred language.
+""")
 
 st.divider()
 
+# ---------------- PATIENT INFORMATION ----------------
 
-# =================================================
-# 1. PATIENT VOICE INPUT
-# =================================================
+st.header("👤 Patient Information")
 
-st.header("🎙️ Patient Voice Assistant")
+col1, col2 = st.columns(2)
 
-language = st.selectbox(
-    "Select your speaking language",
-    ["Gujarati", "Hindi", "English"],
-    key="voice_language"
-)
+with col1:
+    patient_name = st.text_input("Patient Name")
 
-language_codes = {
-    "Gujarati": "gu",
-    "Hindi": "hi",
-    "English": "en"
-}
-
-st.write("Speak your health concern below.")
-
-audio = st.audio_input("🎤 Start Recording")
-
-if audio:
-    st.audio(audio)
-
-    if st.button("Convert Speech to Text", key="convert_voice"):
-
-        client = get_client()
-
-        if client:
-            try:
-                with st.spinner("Converting your speech..."):
-
-                    result = client.audio.transcriptions.create(
-                        model="whisper-1",
-                        file=(
-                            "patient_audio.wav",
-                            audio.getvalue(),
-                            audio.type or "audio/wav"
-                        ),
-                        language=language_codes[language]
-                    )
-
-                st.session_state["edited_transcript"] = result.text
-                st.success("Speech converted successfully!")
-
-            except Exception as e:
-                st.error(f"Transcription error: {e}")
-
-
-# ---------------- TRANSCRIPT REVIEW ----------------
-
-if "edited_transcript" not in st.session_state:
-    st.session_state["edited_transcript"] = ""
-
-transcript = st.text_area(
-    "Review and correct your patient message",
-    key="edited_transcript",
-    height=120
-)
-
-if st.button("Confirm Patient Message", key="confirm_voice"):
-
-    if transcript.strip():
-        st.session_state["confirmed_message"] = transcript
-        st.success("Patient message confirmed!")
-    else:
-        st.warning("Please record or enter a message first.")
-
-
-# =================================================
-# 2. TRANSLATION
-# =================================================
-
-st.divider()
-st.header("🌐 Language Translation")
-
-target_language = st.selectbox(
-    "Translate patient message into",
-    ["English", "Hindi", "Gujarati"],
-    key="translation_language"
-)
-
-if st.button("Translate Message", key="translate_message"):
-
-    message = st.session_state.get("confirmed_message", "")
-    client = get_client()
-
-    if not message:
-        st.warning("Confirm a patient message first.")
-
-    elif client:
-        try:
-            with st.spinner("Translating..."):
-
-                response = client.chat.completions.create(
-                    model="gpt-4o-mini",
-                    messages=[
-                        {
-                            "role": "system",
-                            "content": (
-                                "Translate the patient's message accurately "
-                                "into the requested language. Preserve medical "
-                                "terms, numbers, symptoms, medicines and meaning. "
-                                "Do not add medical advice or facts."
-                            )
-                        },
-                        {
-                            "role": "user",
-                            "content": (
-                                f"Translate into {target_language}: {message}"
-                            )
-                        }
-                    ]
-                )
-
-            st.session_state["translated_message"] = (
-                response.choices[0].message.content
-            )
-
-        except Exception as e:
-            st.error(f"Translation error: {e}")
-
-
-if st.session_state.get("translated_message"):
-    st.subheader("Translated Message")
-    st.write(st.session_state["translated_message"])
-
-
-# =================================================
-# 3. TEXT TO SPEECH
-# =================================================
-
-st.divider()
-st.header("🔊 Voice Playback")
-
-if st.button("Read Translated Message", key="speak_translation"):
-
-    text_to_speak = st.session_state.get("translated_message", "")
-    client = get_client()
-
-    if not text_to_speak:
-        st.warning("Translate a message first.")
-
-    elif client:
-        try:
-            with st.spinner("Generating voice..."):
-
-                speech = client.audio.speech.create(
-                    model="tts-1",
-                    voice="alloy",
-                    input=text_to_speak
-                )
-
-                st.audio(speech.content, format="audio/mp3")
-
-        except Exception as e:
-            st.error(f"Voice generation error: {e}")
-
-
-# =================================================
-# 4. CAMERA OCR TRANSLATION
-# =================================================
-
-st.divider()
-st.header("📷 Camera-Based Document Translation")
-
-st.write(
-    "Capture a prescription, medical instruction "
-    "or healthcare document."
-)
-
-image_file = st.camera_input("Open Camera")
-
-if image_file:
-
-    st.image(image_file, caption="Captured Document")
-
-    ocr_language = st.selectbox(
-        "Translate document into",
-        ["English", "Hindi", "Gujarati"],
-        key="ocr_language"
+with col2:
+    age = st.number_input(
+        "Age",
+        min_value=0,
+        max_value=120,
+        value=18
     )
 
-    if st.button("Read and Translate Document"):
+languages = {
+    "Gujarati": {"code": "gu", "speech": "gu-IN"},
+    "Hindi": {"code": "hi", "speech": "hi-IN"},
+    "English": {"code": "en", "speech": "en-IN"}
+}
 
-        client = get_client()
-
-        if client:
-            try:
-                image_data = base64.b64encode(
-                    image_file.getvalue()
-                ).decode("utf-8")
-
-                with st.spinner("Reading and translating document..."):
-
-                    response = client.chat.completions.create(
-                        model="gpt-4o-mini",
-                        messages=[
-                            {
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "type": "text",
-                                        "text": (
-                                            f"Read the visible text in this "
-                                            f"medical document and translate "
-                                            f"it into {ocr_language}. Preserve "
-                                            "medicine names, numbers and dosage "
-                                            "exactly. Mark unclear text as "
-                                            "'Unclear'. Never guess missing "
-                                            "medical information."
-                                        )
-                                    },
-                                    {
-                                        "type": "image_url",
-                                        "image_url": {
-                                            "url": (
-                                                "data:image/jpeg;base64,"
-                                                + image_data
-                                            )
-                                        }
-                                    }
-                                ]
-                            }
-                        ]
-                    )
-
-                st.subheader("Document Translation")
-                st.write(response.choices[0].message.content)
-
-            except Exception as e:
-                st.error(f"Document reading error: {e}")
-
-
-# =================================================
-# 5. DOCTOR DASHBOARD
-# =================================================
+language = st.selectbox(
+    "🗣️ Select your preferred language",
+    list(languages.keys())
+)
 
 st.divider()
-st.header("🩺 Doctor Dashboard")
 
-confirmed = st.session_state.get("confirmed_message", "")
+# ---------------- VOICE INTAKE ----------------
 
-if confirmed:
+st.header("🎙️ Patient Voice Intake")
 
-    st.subheader("Patient-Reported Information")
-    st.write(confirmed)
+st.write(
+    "Speak naturally in your preferred language. "
+    "You can also type your symptoms."
+)
 
-    if st.button("Generate Doctor Summary"):
+audio = st.audio_input("Record your symptoms")
 
-        client = get_client()
+if audio is not None:
+    if st.button("Convert Speech to Text"):
 
-        if client:
+        recognizer = sr.Recognizer()
+
+        try:
+            with st.spinner("Understanding your voice..."):
+
+                audio.seek(0)
+
+                with sr.AudioFile(audio) as source:
+                    sound = recognizer.record(source)
+
+                transcript = recognizer.recognize_google(
+                    sound,
+                    language=languages[language]["speech"]
+                )
+
+                st.session_state.transcript = transcript
+                st.session_state.english = ""
+
+                st.success("Speech converted successfully!")
+
+        except sr.UnknownValueError:
+            st.error("Speech unclear. Please speak slowly and try again.")
+
+        except sr.RequestError:
+            st.error("Speech recognition service is unavailable. Try typing instead.")
+
+        except Exception as e:
+            st.error(f"Audio error: {e}")
+
+# ---------------- TEXT INPUT ----------------
+
+st.subheader("⌨️ Type Symptoms")
+
+typed_text = st.text_area(
+    "Enter your symptoms",
+    placeholder="Example: My stomach has been hurting for two days..."
+)
+
+if st.button("Submit Patient Information"):
+
+    if typed_text.strip():
+        st.session_state.transcript = typed_text.strip()
+        st.session_state.english = ""
+        st.success("Patient information captured!")
+
+    elif not st.session_state.transcript:
+        st.warning("Please record or type your symptoms.")
+
+# ---------------- ORIGINAL TRANSCRIPT ----------------
+
+if st.session_state.transcript:
+
+    st.divider()
+
+    st.subheader("📝 Original Patient Transcript")
+
+    st.info(st.session_state.transcript)
+
+    # ---------------- OPENAI TRANSLATION ----------------
+
+    if st.button("🌐 Translate to English"):
+
+        if not API_KEY:
+            st.error(
+                "OpenAI API key is missing. "
+                "Please configure OPENAI_API_KEY in Streamlit Secrets."
+            )
+
+        else:
             try:
-                with st.spinner("Preparing patient summary..."):
+                client = OpenAI(api_key=API_KEY)
+
+                with st.spinner("Translating patient information..."):
 
                     response = client.chat.completions.create(
                         model="gpt-4o-mini",
@@ -320,38 +206,63 @@ if confirmed:
                             {
                                 "role": "system",
                                 "content": (
-                                    "Create a concise doctor-verifiable "
-                                    "summary using only facts explicitly "
-                                    "reported by the patient. Organize the "
-                                    "reported symptoms, duration and other "
-                                    "details if present. Mark missing details "
-                                    "as not provided. Do not diagnose, "
-                                    "prescribe or infer medical facts."
+                                    "You are a careful healthcare language "
+                                    "translation assistant. Translate the "
+                                    "patient's message into accurate, natural "
+                                    "English. Preserve the original medical "
+                                    "meaning. Do not diagnose, prescribe, "
+                                    "assume, or add medical facts. If a phrase "
+                                    "is unclear, mark it as unclear rather "
+                                    "than guessing. Return only the translation."
                                 )
                             },
                             {
                                 "role": "user",
-                                "content": confirmed
+                                "content": st.session_state.transcript
                             }
-                        ]
+                        ],
+                        temperature=0
                     )
 
-                st.subheader("Patient Communication Summary")
-                st.write(response.choices[0].message.content)
-                st.info("For doctor review and verification only.")
+                    translated_text = (
+                        response.choices[0].message.content
+                    )
+
+                    if translated_text:
+                        st.session_state.english = translated_text
+                        st.success("Translation completed!")
+
+                    else:
+                        st.error("Translation returned empty text.")
 
             except Exception as e:
-                st.error(f"Summary error: {e}")
+                st.error(f"Translation error: {e}")
 
-else:
-    st.info("Confirm a patient message to view it in the doctor dashboard.")
+# ---------------- TRANSLATED OUTPUT ----------------
 
+if st.session_state.english:
+
+    st.divider()
+
+    st.subheader("🌐 English Translation")
+
+    st.success(st.session_state.english)
+
+    st.caption(
+        "This is a translation of patient-reported information, "
+        "not a medical diagnosis."
+    )
 
 # ---------------- FOOTER ----------------
 
 st.divider()
 
 st.caption(
-    "BharatVoice AI | Healthcare communication, "
-    "not medical diagnosis or prescription."
+    "BharatVoice AI | Built for accessible multilingual "
+    "healthcare communication in India 🇮🇳"
+)
+
+st.caption(
+    "Demo only. Do not use for clinical decisions. "
+    "Doctor verification is required."
 )
