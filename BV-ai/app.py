@@ -78,6 +78,17 @@ def init_db():
             created_at TEXT NOT NULL
         );
         """)
+    # Optional demo doctor account. Set both environment variables; never hard-code credentials.
+    doctor_email = os.environ.get("BOOTSTRAP_DOCTOR_EMAIL", "").strip().lower()
+    doctor_password = os.environ.get("BOOTSTRAP_DOCTOR_PASSWORD", "")
+    if doctor_email and doctor_password:
+        existing = conn.execute("SELECT id FROM users WHERE email=?", (doctor_email,)).fetchone()
+        if not existing:
+            conn.execute(
+                "INSERT INTO users (id,name,email,password_hash,role,preferred_language) VALUES (?,?,?,?,?,?)",
+                (str(uuid.uuid4()), os.environ.get("BOOTSTRAP_DOCTOR_NAME", "Demo Doctor"),
+                 doctor_email, generate_password_hash(doctor_password), "doctor", "English")
+            )
 init_db()
 
 class User(UserMixin):
