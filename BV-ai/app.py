@@ -1,633 +1,451 @@
 
+import os
+import json
+import base64
+from io import BytesIO
+
 import streamlit as st
-import io
-from datetime import datetime
+from openai import OpenAI
+from dotenv import load_dotenv
+from gtts import gTTS
 
-try:
-    from deep_translator import GoogleTranslator, MyMemoryTranslator
-except ImportError:
-    GoogleTranslator = None
-    MyMemoryTranslator = None
+# ---------------- CONFIG ----------------
 
-try:
-    from gtts import gTTS
-except ImportError:
-    gTTS = None
+load_dotenv()
 
 st.set_page_config(
     page_title="BharatVoice AI",
     page_icon="🇮🇳",
-    layout="wide",
-    initial_sidebar_state="expanded"
+    layout="wide"
 )
 
+try:
+    API_KEY = st.secrets.get("OPENAI_API_KEY", "")
+except Exception:
+    API_KEY = ""
+
+API_KEY = API_KEY or os.getenv("OPENAI_API_KEY", "")
+client = OpenAI(api_key=API_KEY) if API_KEY else None
+
+# ---------------- LANGUAGES ----------------
+
+LANGUAGES = {
+    "Assamese": {"native": "অসমীয়া", "code": "as"},
+    "Bengali": {"native": "বাংলা", "code": "bn"},
+    "Bodo": {"native": "बड़ो", "code": "brx"},
+    "Dogri": {"native": "डोगरी", "code": "doi"},
+    "Gujarati": {"native": "ગુજરાતી", "code": "gu"},
+    "Hindi": {"native": "हिन्दी", "code": "hi"},
+    "Kannada": {"native": "ಕನ್ನಡ", "code": "kn"},
+    "Kashmiri": {"native": "कॉशुर", "code": "ks"},
+    "Konkani": {"native": "कोंकणी", "code": "kok"},
+    "Maithili": {"native": "मैथिली", "code": "mai"},
+    "Malayalam": {"native": "മലയാളം", "code": "ml"},
+    "Manipuri": {"native": "মৈতৈলোন্", "code": "mni"},
+    "Marathi": {"native": "मराठी", "code": "mr"},
+    "Nepali": {"native": "नेपाली", "code": "ne"},
+    "Odia": {"native": "ଓଡ଼ିଆ", "code": "or"},
+    "Punjabi": {"native": "ਪੰਜਾਬੀ", "code": "pa"},
+    "Sanskrit": {"native": "संस्कृतम्", "code": "sa"},
+    "Santali": {"native": "ᱥᱟᱱᱛᱟᱲᱤ", "code": "sat"},
+    "Sindhi": {"native": "سنڌي", "code": "sd"},
+    "Tamil": {"native": "தமிழ்", "code": "ta"},
+    "Telugu": {"native": "తెలుగు", "code": "te"},
+    "Urdu": {"native": "اردو", "code": "ur"},
+    "English": {"native": "English", "code": "en"}
+}
+
+# gTTS support is not available for every language.
+TTS_CODES = {
+    "Assamese": "as", "Bengali": "bn", "Gujarati": "gu",
+    "Hindi": "hi", "Kannada": "kn", "Malayalam": "ml",
+    "Marathi": "mr", "Nepali": "ne", "Odia": "or",
+    "Punjabi": "pa", "Sanskrit": "sa", "Sindhi": "sd",
+    "Tamil": "ta", "Telugu": "te", "Urdu": "ur",
+    "English": "en"
+}
+
+# ---------------- UI TRANSLATION ----------------
+
+UI_TEXT = {
+    "tagline": "From Voice to Vision to Understanding",
+    "intro": "Helping patients communicate their health concerns in their preferred language.",
+    "patient": "Patient Information",
+    "name": "Patient Name",
+    "age": "Age",
+    "interface": "Choose App Interface Language",
+    "input_language": "Choose Your Speaking Language",
+    "voice_title": "Patient Voice Intake",
+    "voice_help": "Speak naturally in your preferred language.",
+    "record": "Record your symptoms",
+    "transcribe": "Convert Speech to Text",
+    "typed_title": "Or Type Your Symptoms",
+    "typed_label": "Enter your symptoms",
+    "submit": "Submit Patient Information",
+    "transcript": "Review Your Transcript",
+    "confirm": "Confirm Transcript",
+    "translate": "Translate for Doctor (English)",
+    "translation": "Doctor's English Translation",
+    "camera": "Camera Text Translation",
+    "camera_help": "Take a picture of a document or text to translate it.",
+    "capture": "Capture Image",
+    "extract": "Extract and Translate Image Text",
+    "speak": "Listen to Translation",
+    "footer": "BharatVoice AI | Accessible multilingual healthcare communication",
+    "disclaimer": "Demo only. Not a diagnostic or prescribing tool. Doctor verification is required."
+}
+
+@st.cache_data(show_spinner=False)
+def translate_interface(language, api_key):
+    if language == "English":
+        return UI_TEXT
+
+    if not api_key:
+        return UI_TEXT
+
+    try:
+        ai = OpenAI(api_key=api_key)
+
+        prompt = f"""
+Translate every value in this JSON into {language}.
+Use natural, simple language that ordinary patients can understand.
+Keep all JSON keys unchanged.
+Return valid JSON only.
+
+{json.dumps(UI_TEXT, ensure_ascii=False)}
+"""
+        response = ai.chat.completions.create(
+            model="gpt-4o-mini",
+            messages=[{"role": "user", "content": prompt}],
+            response_format={"type": "json_object"},
+            temperature=0
+        )
+
+        translated = json.loads(response.choices[0].message.content)
+
+        return {
+            key: translated.get(key, value)
+            for key, value in UI_TEXT.items()
+        }
+
+    except Exception:
+        return UI_TEXT
+
+
 # ---------------- DESIGN ----------------
+
 st.markdown("""
 <style>
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap');
-
-html, body, [data-testid="stAppViewContainer"] {
-    background: #07110f;
-    color: #f4fffc;
-    font-family: 'DM Sans', sans-serif;
+.stApp {
+    background: #fffdf5;
+    color: #222222;
 }
-
-[data-testid="stHeader"] {background: transparent;}
-[data-testid="stSidebar"] {
-    background: #0b1915;
-    border-right: 1px solid #25483b;
+h1, h2, h3 {
+    color: #242424;
 }
-
-h1,h2,h3,h4 {
-    color: white !important;
-    font-family: 'Space Grotesk',sans-serif !important;
+.stButton > button {
+    background: #f5c518;
+    color: #171717;
+    border-radius: 10px;
+    border: none;
+    font-weight: 700;
+    min-height: 44px;
 }
-
-.block-container {
-    padding-top: 2rem;
-    max-width: 1450px;
+.stButton > button:hover {
+    background: #e4b400;
+    color: #111111;
 }
-
-.brand {
-    color: #20d6b0;
-    font-size: 25px;
-    font-family: 'Space Grotesk';
-    font-weight: 800;
+div[data-testid="stMetric"] {
+    background: #fff4c4;
+    padding: 14px;
+    border-radius: 12px;
 }
-
-.header {
-    background: linear-gradient(120deg,#112a21,#10201b 65%,#124333);
-    border: 1px solid #285b49;
-    border-radius: 22px;
-    padding: 28px;
-    margin-bottom: 24px;
-}
-
-.header-title {
-    font-family: 'Space Grotesk';
-    font-size: 34px;
-    font-weight: 800;
-    color: white;
-}
-
-.header-sub {color:#b3c9bf;font-size:14px;}
-
-.panel {
-    background:#101d1a;
-    border:1px solid #25483b;
-    border-radius:17px;
-    padding:21px;
-    margin-bottom:15px;
-}
-
-.stat {
-    background:#10231c;
-    border:1px solid #285341;
-    border-radius:15px;
-    padding:17px;
-}
-
-.stat-label {
-    font-size:12px;
-    color:#9db6ac;
-    text-transform:uppercase;
-    letter-spacing:1px;
-}
-
-.stat-value {
-    color:#20d6b0;
-    font-family:'Space Grotesk';
-    font-size:25px;
-    font-weight:700;
-    margin-top:8px;
-}
-
-.section-tag {
-    color:#20d6b0;
-    text-transform:uppercase;
-    font-size:11px;
-    letter-spacing:2px;
-    font-weight:800;
-}
-
-div.stButton > button {
-    background:linear-gradient(90deg,#13ae8d,#20d6b0);
-    color:#06130f !important;
-    border:none;
-    border-radius:10px;
-    font-weight:800;
-    min-height:42px;
-    transition:.2s ease;
-}
-
-div.stButton > button:hover {
-    background:#75f1d1;
-    transform:translateY(-2px);
-}
-
-.stTextInput input,.stTextArea textarea,
-.stNumberInput input,[data-baseweb="select"] {
-    background:#10211c !important;
-    color:white !important;
-    border:1px solid #31594b !important;
-    border-radius:10px !important;
-}
-
-.stTabs [aria-selected="true"] {color:#20d6b0 !important;}
-hr {border-color:#25483b;}
-footer,#MainMenu {visibility:hidden;}
 </style>
 """, unsafe_allow_html=True)
 
 # ---------------- SESSION STATE ----------------
+
 defaults = {
-    "navigation": "Dashboard",
-    "patient_message": "",
-    "translated": "",
-    "translation_status": "",
-    "summary": "",
-    "patient_name": "",
-    "doctor_reply": "",
-    "audio_reply": None,
-    "records": [],
-    "doctor_notes": "",
-    "age": 25,
-    "language": "English",
-    "concern": "Pain",
-    "duration": "",
-    "severity": 5
+    "transcript": "",
+    "english": "",
+    "confirmed": False,
+    "image_text": "",
+    "image_translation": ""
 }
 
 for key, value in defaults.items():
     if key not in st.session_state:
         st.session_state[key] = value
 
-LANGUAGES = {
-    "English": "en",
-    "Hindi": "hi",
-    "Gujarati": "gu"
-}
+# ---------------- LANGUAGE SELECTORS ----------------
 
-# ---------------- HELPERS ----------------
-def translate_text(text, language):
-    if language == "English":
-        return text, "English input. No translation needed."
+st.title("🇮🇳 BharatVoice AI")
+st.caption("From Voice to Vision to Understanding")
 
-    if GoogleTranslator is None:
-        return "", "Translation package unavailable."
+interface_language = st.selectbox(
+    "🌐 Choose App Interface Language",
+    list(LANGUAGES.keys()),
+    index=0
+)
 
-    translators = [
-        lambda: GoogleTranslator(
-            source=LANGUAGES[language], target="en"
-        ).translate(text)
-    ]
+T = translate_interface(interface_language, API_KEY)
 
-    if MyMemoryTranslator:
-        translators.append(
-            lambda: MyMemoryTranslator(
-                source=LANGUAGES[language], target="en"
-            ).translate(text)
-        )
+patient_language = st.selectbox(
+    "🗣️ " + T["input_language"],
+    list(LANGUAGES.keys()),
+    index=4
+)
 
-    for translator in translators:
-        try:
-            result = translator()
-            if result and result.strip():
-                return result.strip(), "Translation received. Doctor verification required."
-        except Exception:
-            pass
+st.success("● " + T["tagline"])
 
-    return "", "Automatic translation unavailable. Enter a verified English translation manually."
+st.write(T["intro"])
 
-def make_summary():
-    return f"""
-BHARATVOICE AI — PATIENT COMMUNICATION RECORD
-Date: {datetime.now().strftime('%d-%m-%Y %H:%M')}
+st.divider()
 
-PATIENT
-Name / ID: {st.session_state.patient_name}
-Age: {st.session_state.age}
-Language: {st.session_state.language}
+# ---------------- PATIENT INFORMATION ----------------
 
-PATIENT-REPORTED DETAILS
-Concern: {st.session_state.concern}
-Duration: {st.session_state.duration}
-Patient-reported severity: {st.session_state.severity}/10
+st.header("👤 " + T["patient"])
 
-ORIGINAL STATEMENT:
-{st.session_state.patient_message}
+col1, col2 = st.columns(2)
 
-ENGLISH VERSION FOR DOCTOR:
-{st.session_state.translated}
+with col1:
+    patient_name = st.text_input(T["name"])
 
-DOCTOR NOTES:
-{st.session_state.doctor_notes}
-
-This is patient-reported information, not a diagnosis or prescription.
-All translations require verification.
-"""
-
-def go_to(destination):
-    st.session_state.navigation = destination
-    st.rerun()
-
-# ---------------- SIDEBAR ----------------
-with st.sidebar:
-    st.markdown('<div class="brand">● BharatVoice</div>', unsafe_allow_html=True)
-    st.caption("HEALTHCARE WORKSPACE")
-    st.divider()
-
-    st.radio(
-        "WORKSPACE",
-        [
-            "Dashboard",
-            "Patient Intake",
-            "Doctor Review",
-            "Voice Assistant",
-            "Emergency Mode",
-            "Settings"
-        ],
-        key="navigation"
+with col2:
+    age = st.number_input(
+        T["age"],
+        min_value=0,
+        max_value=120,
+        value=18
     )
 
-    st.divider()
-    st.caption("● Dashboard active")
-    st.caption("English · Hindi · Gujarati")
-    st.caption("Internet required for online services")
+st.divider()
 
-page = st.session_state.navigation
+# ---------------- VOICE INPUT ----------------
 
-# ---------------- HEADER ----------------
-st.markdown("""
-<div class="header">
-    <div class="section-tag">BHARATVOICE / HEALTHCARE AI</div>
-    <div class="header-title">Healthcare Workspace</div>
-    <div class="header-sub">Patient communication · Translation · Doctor review</div>
-</div>
-""", unsafe_allow_html=True)
+st.header("🎙️ " + T["voice_title"])
+st.write(T["voice_help"])
 
-# ---------------- DASHBOARD ----------------
-if page == "Dashboard":
+audio = st.audio_input(T["record"])
 
-    st.markdown('<div class="section-tag">OVERVIEW</div>', unsafe_allow_html=True)
-    st.title("Dashboard")
+if audio is not None:
+    if st.button(T["transcribe"], use_container_width=True):
 
-    a,b,c = st.columns(3)
-
-    with a:
-        st.markdown(f"""
-        <div class="stat">
-        <div class="stat-label">Patient records</div>
-        <div class="stat-value">{len(st.session_state.records)}</div>
-        </div>
-        """,unsafe_allow_html=True)
-
-    with b:
-        st.markdown("""
-        <div class="stat">
-        <div class="stat-label">Languages</div>
-        <div class="stat-value">03</div>
-        </div>
-        """,unsafe_allow_html=True)
-
-    with c:
-        st.markdown("""
-        <div class="stat">
-        <div class="stat-label">Workspace</div>
-        <div class="stat-value">Active</div>
-        </div>
-        """,unsafe_allow_html=True)
-
-    st.write("")
-    left,right = st.columns(2)
-
-    with left:
-        st.markdown('<div class="panel">',unsafe_allow_html=True)
-        st.subheader("Quick actions")
-
-        if st.button("＋ New patient intake",use_container_width=True):
-            go_to("Patient Intake")
-
-        if st.button("◉ Doctor review",use_container_width=True):
-            go_to("Doctor Review")
-
-        if st.button("♪ Voice assistant",use_container_width=True):
-            go_to("Voice Assistant")
-
-        if st.button("⚡ Emergency mode",use_container_width=True):
-            go_to("Emergency Mode")
-
-        st.markdown('</div>',unsafe_allow_html=True)
-
-    with right:
-        st.markdown("""
-        <div class="panel">
-        <h3>Language support</h3>
-        <p>🇬🇧 English</p>
-        <p>🇮🇳 Hindi</p>
-        <p>🇮🇳 Gujarati</p>
-        <hr>
-        <p style="color:#9db6ac;font-size:12px">
-        Automatic translation and speech services require internet.
-        </p>
-        </div>
-        """,unsafe_allow_html=True)
-
-    st.subheader("Recent records")
-
-    if st.session_state.records:
-        for record in reversed(st.session_state.records[-5:]):
-            with st.expander(record["name"]+" · "+record["date"]):
-                st.text(record["summary"])
-    else:
-        st.info("No records created in this session.")
-
-# ---------------- PATIENT INTAKE ----------------
-elif page == "Patient Intake":
-
-    st.markdown('<div class="section-tag">PATIENT WORKSPACE</div>',unsafe_allow_html=True)
-    st.title("Patient Intake")
-
-    with st.container(border=True):
-        st.subheader("Patient profile")
-
-        col1,col2,col3 = st.columns(3)
-
-        with col1:
-            st.text_input("Patient name / Demo ID",key="patient_name")
-
-        with col2:
-            st.number_input("Age",0,120,key="age")
-
-        with col3:
-            st.selectbox(
-                "Preferred language",
-                ["English","Hindi","Gujarati"],
-                key="language"
-            )
-
-        st.subheader("Patient-reported details")
-
-        col1,col2 = st.columns(2)
-
-        with col1:
-            st.selectbox(
-                "Main concern",
-                ["Pain","Fever","Cough","Breathing difficulty",
-                 "Stomach discomfort","Other"],
-                key="concern"
-            )
-
-        with col2:
-            st.text_input("Duration",key="duration",
-                          placeholder="Example: 2 days")
-
-        st.slider(
-            "Patient-reported severity",
-            0,10,key="severity"
-        )
-
-    st.subheader("Voice capture")
-    audio = st.audio_input("Record patient statement")
-
-    if audio and st.button("Convert voice to text"):
-        try:
-            import speech_recognition as sr
-
-            recognizer = sr.Recognizer()
-            audio_file = sr.AudioFile(io.BytesIO(audio.getvalue()))
-
-            with audio_file as source:
-                recording = recognizer.record(source)
-
-            codes = {
-                "English":"en-IN",
-                "Hindi":"hi-IN",
-                "Gujarati":"gu-IN"
-            }
-
-            with st.spinner("Recognising speech..."):
-                result = recognizer.recognize_google(
-                    recording,
-                    language=codes[st.session_state.language]
-                )
-
-            st.session_state.patient_message = result
-            st.success("Transcript received. Please verify it.")
-        except Exception:
-            st.warning("Voice recognition unavailable. Type the statement below.")
-
-    st.text_area(
-        "Patient's original statement",
-        key="patient_message",
-        height=130,
-        placeholder="Enter the patient's words..."
-    )
-
-    if st.button("Translate into English",use_container_width=True):
-        if not st.session_state.patient_message.strip():
-            st.warning("Enter a patient statement first.")
+        if not client:
+            st.error("OpenAI API key is missing. Configure OPENAI_API_KEY.")
         else:
-            with st.spinner("Attempting translation..."):
-                result,status = translate_text(
-                    st.session_state.patient_message,
-                    st.session_state.language
-                )
-            st.session_state.translated = result
-            st.session_state.translation_status = status
-
-    if st.session_state.translation_status:
-        if st.session_state.translated:
-            st.success(st.session_state.translation_status)
-        else:
-            st.warning(st.session_state.translation_status)
-
-    st.subheader("English version for doctor")
-
-    st.caption("Verify the translation. If automatic translation fails, enter a version checked by a bilingual person or interpreter.")
-
-    st.text_area(
-        "Editable English version",
-        key="translated",
-        height=130
-    )
-
-    if st.button("Save patient record",use_container_width=True):
-        if not st.session_state.patient_message.strip():
-            st.warning("Patient statement is required.")
-        elif not st.session_state.translated.strip():
-            st.warning("A verified English version is required.")
-        else:
-            summary = make_summary()
-            st.session_state.summary = summary
-
-            st.session_state.records.append({
-                "name":st.session_state.patient_name or "Demo Patient",
-                "date":datetime.now().strftime("%d %b %Y, %I:%M %p"),
-                "summary":summary
-            })
-
-            st.success("Patient record saved for doctor review.")
-
-# ---------------- DOCTOR REVIEW ----------------
-elif page == "Doctor Review":
-
-    st.markdown('<div class="section-tag">CLINICAL WORKSPACE</div>',unsafe_allow_html=True)
-    st.title("Doctor Review")
-
-    if st.session_state.summary:
-
-        st.subheader("Patient communication record")
-        st.text(st.session_state.summary)
-
-        st.text_area(
-            "Doctor's review notes",
-            key="doctor_notes",
-            height=120
-        )
-
-        if st.button("Update review summary"):
-            st.session_state.summary = make_summary()
-            st.success("Review summary updated.")
-
-        st.download_button(
-            "Download patient record",
-            data=st.session_state.summary,
-            file_name="BharatVoice_Patient_Record.txt",
-            mime="text/plain",
-            use_container_width=True
-        )
-
-        st.markdown("""
-        <div class="panel">
-        <h3>Review checklist</h3>
-        <p>✓ Check original patient statement</p>
-        <p>✓ Verify English version</p>
-        <p>✓ Correct communication errors</p>
-        <p>✓ Confirm information with patient</p>
-        </div>
-        """,unsafe_allow_html=True)
-
-    else:
-        st.info("Complete Patient Intake to create a review record.")
-
-# ---------------- VOICE ASSISTANT ----------------
-elif page == "Voice Assistant":
-
-    st.markdown('<div class="section-tag">VOICE WORKSPACE</div>',unsafe_allow_html=True)
-    st.title("Voice Assistant")
-
-    st.subheader("Doctor-to-patient voice reply")
-
-    reply_language = st.selectbox(
-        "Reply language",
-        ["English","Hindi","Gujarati"]
-    )
-
-    reply = st.text_area(
-        "Doctor-approved message",
-        placeholder="Enter a message..."
-    )
-
-    if st.button("Generate voice reply",use_container_width=True):
-
-        if not reply.strip():
-            st.warning("Enter a message first.")
-
-        elif gTTS is None:
-            st.error("gTTS package missing. Add gTTS to requirements.txt.")
-
-        else:
-            codes = {"English":"en","Hindi":"hi","Gujarati":"gu"}
-
             try:
-                with st.spinner("Generating voice..."):
-                    audio_buffer = io.BytesIO()
-                    gTTS(
-                        text=reply,
-                        lang=codes[reply_language]
-                    ).write_to_fp(audio_buffer)
+                with st.spinner("Transcribing your voice..."):
 
-                    audio_buffer.seek(0)
-                    st.session_state.audio_reply = audio_buffer.getvalue()
+                    result = client.audio.transcriptions.create(
+                        model="whisper-1",
+                        file=(
+                            "patient_audio.wav",
+                            audio.getvalue(),
+                            "audio/wav"
+                        ),
+                        prompt=(
+                            f"The patient is speaking in {patient_language}. "
+                            "Preserve the original words and medical terms. "
+                            "Do not translate or summarize."
+                        )
+                    )
 
-                st.success("Voice generated.")
+                    st.session_state.transcript = result.text.strip()
+                    st.session_state.english = ""
+                    st.session_state.confirmed = False
 
-            except Exception:
-                st.error("Voice generation unavailable. Check internet connection.")
+                    st.success("Speech converted. Please review it below.")
 
-    if st.session_state.audio_reply:
-        st.audio(st.session_state.audio_reply,format="audio/mp3")
+            except Exception as e:
+                st.error(f"Voice transcription error: {e}")
 
-        st.download_button(
-            "Download voice reply",
-            data=st.session_state.audio_reply,
-            file_name="doctor_voice_reply.mp3",
-            mime="audio/mpeg"
-        )
+# ---------------- TYPED INPUT ----------------
 
-# ---------------- EMERGENCY MODE ----------------
-elif page == "Emergency Mode":
+st.subheader("⌨️ " + T["typed_title"])
 
-    st.markdown('<div class="section-tag">PRIORITY COMMUNICATION</div>',unsafe_allow_html=True)
-    st.title("Emergency Communication")
+typed_text = st.text_area(
+    T["typed_label"],
+    placeholder="Type here..."
+)
 
-    st.error("If someone is in immediate danger, call emergency services at 112 in India.")
+if st.button(T["submit"], use_container_width=True):
+    if typed_text.strip():
+        st.session_state.transcript = typed_text.strip()
+        st.session_state.english = ""
+        st.session_state.confirmed = False
+        st.success("Information captured.")
+    else:
+        st.warning("Please enter your symptoms first.")
 
-    st.markdown("""
-    <div class="panel">
-    <h3>Quick communication support</h3>
-    <p>Prepare a short statement to help communicate the patient's own words.</p>
-    </div>
-    """,unsafe_allow_html=True)
+# ---------------- TRANSCRIPT REVIEW ----------------
 
-    emergency_language = st.selectbox(
-        "Patient language",
-        ["English","Hindi","Gujarati"]
+if st.session_state.transcript:
+
+    st.divider()
+    st.subheader("📝 " + T["transcript"])
+
+    edited_transcript = st.text_area(
+        "Check and correct the transcript before continuing.",
+        value=st.session_state.transcript,
+        key="transcript_review"
     )
 
-    emergency_text = st.text_area(
-        "Patient's reported concern",
-        placeholder="Enter the patient's own words..."
-    )
-
-    if st.button("Prepare emergency statement"):
-        if emergency_text.strip():
-            st.session_state.emergency_statement = emergency_text
-            st.success("Statement prepared.")
-            st.text_area(
-                "Statement",
-                value=st.session_state.emergency_statement,
-                key="emergency_output"
-            )
+    if st.button(T["confirm"], use_container_width=True):
+        if edited_transcript.strip():
+            st.session_state.transcript = edited_transcript.strip()
+            st.session_state.confirmed = True
+            st.session_state.english = ""
+            st.success("Transcript confirmed.")
         else:
-            st.warning("Enter a patient statement.")
+            st.warning("Transcript cannot be empty.")
 
-# ---------------- SETTINGS ----------------
-elif page == "Settings":
+    if st.session_state.confirmed:
 
-    st.markdown('<div class="section-tag">PREFERENCES</div>',unsafe_allow_html=True)
-    st.title("Settings")
+        if st.button(T["translate"], use_container_width=True):
 
-    st.subheader("Application")
-    st.write("BharatVoice AI")
-    st.write("Theme: Teal Green / Dark")
-    st.write("Languages: English, Hindi, Gujarati")
+            if not client:
+                st.error("OpenAI API key is missing.")
+            else:
+                try:
+                    with st.spinner("Translating patient information..."):
 
-    st.subheader("Privacy")
-    st.warning(
-        "Demo records are kept in temporary session memory. "
-        "This is not a secure clinical records system. Use fictional information only."
+                        response = client.chat.completions.create(
+                            model="gpt-4o-mini",
+                            messages=[
+                                {
+                                    "role": "system",
+                                    "content": (
+                                        "You are a careful healthcare "
+                                        "translation assistant. Translate "
+                                        "the patient's message into accurate "
+                                        "natural English. Preserve the exact "
+                                        "meaning. Do not diagnose, prescribe, "
+                                        "or add medical facts. Mark unclear "
+                                        "phrases as unclear. Return only "
+                                        "the translation."
+                                    )
+                                },
+                                {
+                                    "role": "user",
+                                    "content": (
+                                        f"Original language: {patient_language}\n"
+                                        f"Patient message: "
+                                        f"{st.session_state.transcript}"
+                                    )
+                                }
+                            ],
+                            temperature=0
+                        )
+
+                        st.session_state.english = (
+                            response.choices[0].message.content or ""
+                        ).strip()
+
+                except Exception as e:
+                    st.error(f"Translation error: {e}")
+
+# ---------------- ENGLISH OUTPUT ----------------
+
+if st.session_state.english:
+
+    st.divider()
+    st.subheader("🌐 " + T["translation"])
+
+    st.success(st.session_state.english)
+
+    st.caption(
+        "Patient-reported information only. "
+        "This is not a medical diagnosis."
     )
 
-    if st.button("Clear current session records"):
-        for key in list(st.session_state.keys()):
-            del st.session_state[key]
-        st.rerun()
+    if st.button("🔊 " + T["speak"]):
+        try:
+            if patient_language not in TTS_CODES:
+                st.warning(
+                    "Speech playback is not currently configured "
+                    "for this language."
+                )
+            else:
+                speech = gTTS(
+                    text=st.session_state.english,
+                    lang="en"
+                )
+                audio_buffer = BytesIO()
+                speech.write_to_fp(audio_buffer)
+                st.audio(audio_buffer.getvalue(), format="audio/mp3")
+
+        except Exception as e:
+            st.error(f"Audio playback error: {e}")
+
+# ---------------- CAMERA TRANSLATION ----------------
+
+st.divider()
+st.header("📷 " + T["camera"])
+st.write(T["camera_help"])
+
+camera_image = st.camera_input(T["capture"])
+
+if camera_image is not None:
+
+    st.image(camera_image, caption="Captured image", use_container_width=True)
+
+    if st.button(T["extract"], use_container_width=True):
+
+        if not client:
+            st.error("OpenAI API key is missing.")
+        else:
+            try:
+                with st.spinner("Reading and translating image text..."):
+
+                    image_bytes = camera_image.getvalue()
+                    encoded = base64.b64encode(image_bytes).decode("utf-8")
+
+                    image_response = client.chat.completions.create(
+                        model="gpt-4o-mini",
+                        messages=[
+                            {
+                                "role": "user",
+                                "content": [
+                                    {
+                                        "type": "text",
+                                        "text": (
+                                            f"Read all visible text in this image. "
+                                            f"Translate it into {patient_language}. "
+                                            "Preserve the meaning. If text is "
+                                            "unclear, mark it as unclear. "
+                                            "Do not invent missing words."
+                                        )
+                                    },
+                                    {
+                                        "type": "image_url",
+                                        "image_url": {
+                                            "url": (
+                                                "data:image/jpeg;base64,"
+                                                + encoded
+                                            )
+                                        }
+                                    }
+                                ]
+                            }
+                        ],
+                        temperature=0
+                    )
+
+                    st.session_state.image_translation = (
+                        image_response.choices[0].message.content or ""
+                    ).strip()
+
+            except Exception as e:
+                st.error(f"Image translation error: {e}")
+
+if st.session_state.image_translation:
+    st.subheader("📄 Image Translation")
+    st.info(st.session_state.image_translation)
 
 # ---------------- FOOTER ----------------
+
 st.divider()
-st.caption("BharatVoice AI · Demo environment · Not a diagnostic or prescribing tool")
 
-
-
+st.caption(T["footer"])
+st.caption(T["disclaimer"])
