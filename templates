@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BharatVoice AI</title>
+<style>
+body{font-family:Arial,sans-serif;background:#f4f8fa;color:#0f2b46;margin:0}
+header{background:#0b3d5c;color:#fff;padding:18px}
+h1{margin:0;color:#fff}
+.teal{color:#00a99d}
+.card{background:#fff;border-radius:12px;padding:16px;margin:14px;box-shadow:0 2px 8px #d7e3e8}
+button{background:#00a99d;color:#fff;border:0;padding:12px 16px;border-radius:8px;font-size:16px;cursor:pointer}
+button.navy{background:#0b3d5c}
+button.red{background:#d32f2f}
+input,select,textarea{width:100%;padding:10px;margin:6px 0;border:1px solid #b8cdd6;border-radius:8px}
+.alert{background:#ffebee;color:#b71c1c;padding:10px;border-radius:8px;margin-top:8px}
+.ok{background:#e8f5e9;color:#1b5e20;padding:10px;border-radius:8px;margin-top:8px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+table{width:100%;border-collapse:collapse}
+td,th{border-bottom:1px solid #dfe9ed;padding:8px;text-align:left}
+</style>
+</head>
+<body>
+<header>
+<h1>BharatVoice AI <span class="teal">♥</span></h1>
+<p>Demo portal · voice to vision to understanding</p>
+<p>Online <button class="red" onclick="call112()">Call 112</button></p>
+</header>
+
+<div class="card">
+<h3>Patient / Doctor Login</h3>
+<input id="username" placeholder="Username">
+<input id="password" type="password" placeholder="Password">
+<button onclick="login()">Login</button>
+<p>Doctor demo login: <b>doctor / doctor123</b></p>
+<div id="loginStatus"></div>
+</div>
+
+<div class="card">
+<h3>Speak or Type</h3>
+<select id="target">
+<option value="en">English</option><option value="gu">Gujarati</option>
+<option value="hi">Hindi</option><option value="bn">Bengali</option>
+<option value="mr">Marathi</option><option value="ta">Tamil</option>
+<option value="te">Telugu</option><option value="kn">Kannada</option>
+<option value="ml">Malayalam</option><option value="pa">Punjabi</option>
+<option value="or">Odia</option>
+</select>
+<textarea id="text" rows="3" placeholder="Type or speak here"></textarea>
+<button onclick="startMic()">🎤 Speak</button>
+<button onclick="translateNow()">Translate</button>
+<button onclick="speak()">🔊 Voice</button>
+<label><input type="checkbox" id="slow"> Slow and clear mode</label>
+<div id="result"></div>
+</div>
+
+<div class="card">
+<h3>Patient Intake</h3>
+<input id="pname" placeholder="Patient name">
+<textarea id="summary" rows="3" placeholder="Auto-filled summary"></textarea>
+<label><input type="checkbox" id="consent"> I consent to processing my voice and records for care</label>
+<button onclick="savePatient()">Save for doctor review</button>
+<div id="saveStatus"></div>
+</div>
+
+<div class="card">
+<h3>Snap, Translate & Speak</h3>
+<input type="file" id="scan" accept="image/*">
+<button onclick="runOCR()">Run OCR</button>
+<div id="ocrResult"></div>
+</div>
+
+<div class="card">
+<h3>Doctor Queue</h3>
+<button onclick="loadQueue()">Refresh queue</button>
+<div id="queue"></div>
+</div>
+
+<script>
+let recognition;
+
+function call112(){window.location.href="tel:112"}
+
+function login(){
+fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({username:username.value,password:password.value})})
+.then(r=>r.json()).then(d=>{
+loginStatus.innerHTML=d.role?`<div class="ok">Logged in as ${d.role}</div>`:`<div class="alert">${d.error}</div>`;
+});
+}
+
+function startMic(){
+if(!("webkitSpeechRecognition" in window)){
+result.innerHTML='<div class="alert">Speech recognition needs Chrome or Edge.</div>';return;
+}
+recognition=new webkitSpeechRecognition();
+recognition.lang="gu-IN";
+recognition.onresult=e=>{text.value=e.results[0][0].transcript;translateNow()};
+recognition.onerror=()=>{result.innerHTML='<div class="alert">I could not hear clearly. Please repeat slowly or type.</div>'};
+recognition.start();
+}
+
+function translateNow(){
+fetch("/api/translate",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({text:text.value,target:target.value})})
+.then(r=>r.json()).then(d=>{
+result.innerHTML=`<div class="ok"><b>Detected:</b> ${d.detected_language}<br>
+<b>English meaning:</b> ${d.translation}<br><b>Latency:</b> ${d.latency_ms} ms<br>
+${d.emergency?'<div class="alert">Possible emergency symptoms detected. Use Call 112 if urgent.</div>':''}</div>`;
+summary.value=d.translation;
+fetch("/api/followups",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({text:text.value})})
+.then(r=>r.json()).then(f=>{
+result.innerHTML+="<p><b>Follow-ups:</b><br>"+f.followups.join("<br>")+"</p>";
+});
+});
+}
+
+function speak(){
+let u=new SpeechSynthesisUtterance(result.innerText);
+u.lang=target.value==="gu"?"gu-IN":"en-IN";
+u.rate=slow.checked?0.6:1;
+speechSynthesis.speak(u);
+}
+
+function savePatient(){
+if(!consent.checked){saveStatus.innerHTML='<div class="alert">Consent required.</div>';return}
+fetch("/api/patient",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({name:pname.value,language:target.value,transcript:text.value,summary:summary.value})})
+.then(r=>r.json()).then(d=>saveStatus.innerHTML=`<div class="ok">Saved. ${d.status}</div>`);
+}
+
+function loadQueue(){
+fetch("/api/queue").then(r=>r.json()).then(rows=>{
+queue.innerHTML="<table><tr><th>Patient</th><th>Language</th><th>Transcript</th><th>Status</th><th>Action</th></tr>"+
+rows.map(r=>`<tr><td>${r.name}</td><td>${r.language}</td><td>${r.transcript}</td><td>${r.status}</td>
+<td><button onclick="approve(${r.id})">Approve</button></td></tr>`).join("")+"</table>";
+});
+}
+
+function approve(id){
+fetch("/api/approve",{method:"POST",headers:{"Content-Type":"application/json"},
+body:JSON.stringify({patient_id:id,summary:summary.value,reply:"Your information has been reviewed by the doctor."})})
+.then(r=>r.json()).then(d=>{alert(d.message);loadQueue()});
+}
+
+function runOCR(){
+let fd=new FormData();fd.append("file",scan.files[0]);
+fetch("/api/ocr",{method:"POST",body:fd}).then(r=>r.json()).then(d=>{
+ocrResult.innerHTML=d.ocr_text?`<div class="ok"><b>Reading:</b><br>${d.ocr_text}</div>`:`<div class="alert">${d.error}</div>`;
+});
+}
+</script>
+</body>
+</html>
