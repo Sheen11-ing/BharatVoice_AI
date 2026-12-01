@@ -4,6 +4,7 @@ import sqlite3
 import time
 import uuid
 from datetime import datetime, timezone
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 
@@ -63,8 +64,20 @@ def get_db():
     conn.row_factory = sqlite3.Row
     return conn
 
+@contextmanager
+def db_connection():
+    conn = get_db()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
 def init_db():
-    with get_db() as conn:
+    with db_connection() as conn:
         conn.executescript("""
         CREATE TABLE IF NOT EXISTS users (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
@@ -77,18 +90,17 @@ def init_db():
             created_at TEXT NOT NULL
         );
         """)
-    # Optional demo doctor account. Set both environment variables; never hard-code credentials.
-    doctor_email = os.environ.get("BOOTSTRAP_DOCTOR_EMAIL", "").strip().lower()
-    doctor_password = os.environ.get("BOOTSTRAP_DOCTOR_PASSWORD", "")
-    if doctor_email and doctor_password:
-        existing = conn.execute("SELECT id FROM users WHERE email=?", (doctor_email,)).fetchone()
-        if not existing:
-            conn.execute(
-                "INSERT INTO users (id,name,email,password_hash,role,preferred_language) VALUES (?,?,?,?,?,?)",
-                (str(uuid.uuid4()), os.environ.get("BOOTSTRAP_DOCTOR_NAME", "Demo Doctor"),
-                 doctor_email, generate_password_hash(doctor_password), "doctor", "English")
-            )
-    conn.close()
+        # Optional demo doctor account. Set both environment variables; never hard-code credentials.
+        doctor_email = os.environ.get("BOOTSTRAP_DOCTOR_EMAIL", "").strip().lower()
+        doctor_password = os.environ.get("BOOTSTRAP_DOCTOR_PASSWORD", "")
+        if doctor_email and doctor_password:
+            existing = conn.execute("SELECT id FROM users WHERE email=?", (doctor_email,)).fetchone()
+            if not existing:
+                conn.execute(
+                    "INSERT INTO users (id,name,email,password_hash,role,preferred_language) VALUES (?,?,?,?,?,?)",
+                    (str(uuid.uuid4()), os.environ.get("BOOTSTRAP_DOCTOR_NAME", "Demo Doctor"),
+                     doctor_email, generate_password_hash(doctor_password), "doctor", "English")
+                )
 init_db()
 
 class User(UserMixin):
@@ -101,7 +113,7 @@ class User(UserMixin):
 
 @login_manager.user_loader
 def load_user(user_id):
-    with get_db() as conn:
+    with db_connection() as conn:
         row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     return User(row) if row else None
 
@@ -163,7 +175,7 @@ def register():
         return jsonify(error="Enter a name, valid email and password with at least 8 characters."), 400
     user_id = str(uuid.uuid4())
     try:
-        with get_db() as conn:
+        with db_connection() as conn:
             conn.execute(
                 "INSERT INTO users (id,name,email,password_hash,role,preferred_language) VALUES (?,?,?,?,?,?)",
                 (user_id, name, email, generate_password_hash(password), "patient", str(data.get("language","English")))
@@ -175,7 +187,7 @@ def register():
 @app.post("/login")
 def login():
     data = payload()
-    with get_db() as conn:
+    with db_connection() as conn:
         row = conn.execute("SELECT * FROM users WHERE email=?", (str(data.get("email","")).strip().lower(),)).fetchone()
     if row and check_password_hash(row["password_hash"], str(data.get("password",""))):
         login_user(User(row), remember=False)
@@ -233,7 +245,7 @@ def save_record():
         "detected_language": str(data.get("detected_language","unknown")),
         "summary": str(data.get("summary",""))[:5000]
     }).encode()).decode()
-    with get_db() as conn:
+    with db_connection() as conn:
         conn.execute(
             "INSERT INTO records (id,patient_id,encrypted_payload,status,created_at) VALUES (?,?,?,?,?)",
             (record_id,current_user.id,encrypted,"unconfirmed",datetime.now(timezone.utc).isoformat())
@@ -243,7 +255,7 @@ def save_record():
 @app.get("/api/records")
 @login_required
 def get_records():
-    with get_db() as conn:
+    with db_connection() as conn:
         if current_user.role == "doctor":
             rows = conn.execute("SELECT * FROM records ORDER BY created_at DESC LIMIT 100").fetchall()
         else:
@@ -269,7 +281,7 @@ def review_record(record_id):
     status=str(data.get("status","reviewed"))
     if status not in {"reviewed","needs_clarification"}:
         return jsonify(error="Invalid review status."),400
-    with get_db() as conn:
+    with db_connection() as conn:
         cur=conn.execute("UPDATE records SET doctor_note=?,status=? WHERE id=?",
                          (str(data.get("note",""))[:2000],status,record_id))
     if cur.rowcount == 0:
@@ -297,7 +309,7 @@ def ocr():
 @app.post("/api/delete-data")
 @login_required
 def delete_data():
-    with get_db() as conn:
+    with db_connection() as conn:
         conn.execute("DELETE FROM records WHERE patient_id=?",(current_user.id,))
     return jsonify(ok=True,message="Your records have been deleted.")
 
