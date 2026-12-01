@@ -2,8 +2,11 @@ services:
   bharatvoice:
     build: .
     ports:
-      - "8501:8501"
-      - "8000:8000"
-    env_file:
-      - .env
-    restart: unless-stopped
+      - "5000:5000"
+    environment:
+      - SECRET_KEY=change-this-secret-key
+    volumes:
+      - bharat_data:/app/data
+
+volumes:
+  bharat_data:
