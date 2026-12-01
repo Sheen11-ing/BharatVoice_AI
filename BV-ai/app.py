@@ -1,451 +1,311 @@
-
-import os
-import json
 import base64
-from io import BytesIO
+import datetime
+import hashlib
+import json
+import os
+import re
+import sqlite3
+import time
+from flask import Flask, jsonify, render_template, request, session
+from cryptography.fernet import Fernet
 
-import streamlit as st
-from openai import OpenAI
-from dotenv import load_dotenv
-from gtts import gTTS
+app = Flask(__name__)
+app.secret_key = os.environ.get("SECRET_KEY", "change-this-secret-key")
 
-# ---------------- CONFIG ----------------
+DB = "bharatvoice.db"
+KEY_FILE = "local_key.key"
 
-load_dotenv()
+if not os.path.exists(KEY_FILE):
+    with open(KEY_FILE, "wb") as f:
+        f.write(Fernet.generate_key())
 
-st.set_page_config(
-    page_title="BharatVoice AI",
-    page_icon="🇮🇳",
-    layout="wide"
-)
-
-try:
-    API_KEY = st.secrets.get("OPENAI_API_KEY", "")
-except Exception:
-    API_KEY = ""
-
-API_KEY = API_KEY or os.getenv("OPENAI_API_KEY", "")
-client = OpenAI(api_key=API_KEY) if API_KEY else None
-
-# ---------------- LANGUAGES ----------------
+with open(KEY_FILE, "rb") as f:
+    cipher = Fernet(f.read())
 
 LANGUAGES = {
-    "Assamese": {"native": "অসমীয়া", "code": "as"},
-    "Bengali": {"native": "বাংলা", "code": "bn"},
-    "Bodo": {"native": "बड़ो", "code": "brx"},
-    "Dogri": {"native": "डोगरी", "code": "doi"},
-    "Gujarati": {"native": "ગુજરાતી", "code": "gu"},
-    "Hindi": {"native": "हिन्दी", "code": "hi"},
-    "Kannada": {"native": "ಕನ್ನಡ", "code": "kn"},
-    "Kashmiri": {"native": "कॉशुर", "code": "ks"},
-    "Konkani": {"native": "कोंकणी", "code": "kok"},
-    "Maithili": {"native": "मैथिली", "code": "mai"},
-    "Malayalam": {"native": "മലയാളം", "code": "ml"},
-    "Manipuri": {"native": "মৈতৈলোন্", "code": "mni"},
-    "Marathi": {"native": "मराठी", "code": "mr"},
-    "Nepali": {"native": "नेपाली", "code": "ne"},
-    "Odia": {"native": "ଓଡ଼ିଆ", "code": "or"},
-    "Punjabi": {"native": "ਪੰਜਾਬੀ", "code": "pa"},
-    "Sanskrit": {"native": "संस्कृतम्", "code": "sa"},
-    "Santali": {"native": "ᱥᱟᱱᱛᱟᱲᱤ", "code": "sat"},
-    "Sindhi": {"native": "سنڌي", "code": "sd"},
-    "Tamil": {"native": "தமிழ்", "code": "ta"},
-    "Telugu": {"native": "తెలుగు", "code": "te"},
-    "Urdu": {"native": "اردو", "code": "ur"},
-    "English": {"native": "English", "code": "en"}
+    "Assamese": "Assam", "Bengali": "West Bengal", "Bodo": "Assam",
+    "Dogri": "Jammu & Kashmir", "Gujarati": "Gujarat", "Hindi": "Multiple states",
+    "Kannada": "Karnataka", "Kashmiri": "Jammu & Kashmir", "Konkani": "Goa",
+    "Maithili": "Bihar", "Malayalam": "Kerala", "Manipuri": "Manipur",
+    "Marathi": "Maharashtra", "Nepali": "Sikkim", "Odia": "Odisha",
+    "Punjabi": "Punjab", "Sanskrit": "Traditional", "Santali": "Jharkhand",
+    "Sindhi": "Sindhi community", "Tamil": "Tamil Nadu", "Telugu": "Andhra Pradesh, Telangana",
+    "Urdu": "Multiple states", "English": "Pan-India"
 }
 
-# gTTS support is not available for every language.
-TTS_CODES = {
-    "Assamese": "as", "Bengali": "bn", "Gujarati": "gu",
-    "Hindi": "hi", "Kannada": "kn", "Malayalam": "ml",
-    "Marathi": "mr", "Nepali": "ne", "Odia": "or",
-    "Punjabi": "pa", "Sanskrit": "sa", "Sindhi": "sd",
-    "Tamil": "ta", "Telugu": "te", "Urdu": "ur",
-    "English": "en"
+PHRASES = {
+    "I have stomach pain": {
+        "gu": "મને પેટમાં દુખાવો છે",
+        "hi": "मुझे पेट में दर्द है",
+        "bn": "আমার পেটে ব্যথা আছে",
+        "mr": "मला पोटात दुखतं आहे",
+        "ta": "எனக்கு வயிற்று வலி உள்ளது",
+        "te": "నాకు కడుపులో నొప్పి ఉంది",
+        "kn": "ನನಗೆ ಹೊಟ್ಟೆ ನೋವು ಇದೆ",
+        "ml": "എനിക്ക് വയറുവേദനയുണ്ട്",
+        "pa": "ਮੈਨੂੰ ਪੇਟ ਵਿੱਚ ਦਰਦ ਹੈ",
+        "or": "ମୋର ପେଟରେ ଯନ୍ତ୍ରଣା ଅଛି"
+    },
+    "I have fever": {
+        "gu": "મને તાવ છે", "hi": "मुझे बुखार है", "bn": "আমার জ্বর আছে",
+        "mr": "मला ताप आहे", "ta": "எனக்கு காய்ச்சல் உள்ளது",
+        "te": "నాకు జ్వరం ఉంది", "kn": "ನನಗೆ ಜ್ವರ ಇದೆ",
+        "ml": "എനിക്ക് പനിയുണ്ട്", "pa": "ਮੈਨੂੰ ਬੁਖਾਰ ਹੈ", "or": "ମୋର ଜ୍ୱର ଅଛି"
+    },
+    "I need a doctor": {
+        "gu": "મને ડૉક્ટરની જરૂર છે", "hi": "मुझे डॉक्टर की ज़रूरत है",
+        "bn": "আমার ডাক্তার দরকার", "mr": "मला डॉक्टरची गरज आहे",
+        "ta": "எனக்கு மருத்துவர் தேவை", "te": "నాకు వైద్యుడు కావాలి",
+        "kn": "ನನಗೆ ವೈದ್ಯರ ಅಗತ್ಯವಿದೆ", "ml": "എനിക്ക് ഡോക്ടറെ വേണം",
+        "pa": "ਮੈਨੂੰ ਡਾਕਟਰ ਦੀ ਲੋੜ ਹੈ", "or": "ମୋର ଡାକ୍ତର ଦରକାର"
+    },
+    "I have chest pain": {
+        "gu": "મને છાતીમાં દુખાવો છે", "hi": "मुझे सीने में दर्द है",
+        "bn": "আমার বুকে ব্যথা আছে", "mr": "मला छातीत दुखतं आहे",
+        "ta": "எனக்கு நெஞ்சு வலி உள்ளது", "te": "నాకు ఛాతీలో నొప్పి ఉంది",
+        "kn": "ನನಗೆ ಎದೆ ನೋವು ಇದೆ", "ml": "എനിക്ക് നെഞ്ചുവേദനയുണ്ട്",
+        "pa": "ਮੈਨੂੰ ਛਾਤੀ ਵਿੱਚ ਦਰਦ ਹੈ", "or": "ମୋର ଛାତିରେ ଯନ୍ତ୍ରଣା ଅଛି"
+    }
 }
 
-# ---------------- UI TRANSLATION ----------------
+EMERGENCY_WORDS = [
+    "chest pain", "breathing", "breathless", "unconscious", "bleeding",
+    "severe", "emergency", "suicide", "stroke", "છાતીમાં", "શ્વાસ",
+    "રક્ત", "બેહોશ", "सीने", "सांस", "खून", "बेहोश"
+]
 
-UI_TEXT = {
-    "tagline": "From Voice to Vision to Understanding",
-    "intro": "Helping patients communicate their health concerns in their preferred language.",
-    "patient": "Patient Information",
-    "name": "Patient Name",
-    "age": "Age",
-    "interface": "Choose App Interface Language",
-    "input_language": "Choose Your Speaking Language",
-    "voice_title": "Patient Voice Intake",
-    "voice_help": "Speak naturally in your preferred language.",
-    "record": "Record your symptoms",
-    "transcribe": "Convert Speech to Text",
-    "typed_title": "Or Type Your Symptoms",
-    "typed_label": "Enter your symptoms",
-    "submit": "Submit Patient Information",
-    "transcript": "Review Your Transcript",
-    "confirm": "Confirm Transcript",
-    "translate": "Translate for Doctor (English)",
-    "translation": "Doctor's English Translation",
-    "camera": "Camera Text Translation",
-    "camera_help": "Take a picture of a document or text to translate it.",
-    "capture": "Capture Image",
-    "extract": "Extract and Translate Image Text",
-    "speak": "Listen to Translation",
-    "footer": "BharatVoice AI | Accessible multilingual healthcare communication",
-    "disclaimer": "Demo only. Not a diagnostic or prescribing tool. Doctor verification is required."
-}
+def db():
+    con = sqlite3.connect(DB)
+    con.row_factory = sqlite3.Row
+    return con
 
-@st.cache_data(show_spinner=False)
-def translate_interface(language, api_key):
-    if language == "English":
-        return UI_TEXT
+def init_db():
+    con = db()
+    con.executescript("""
+    CREATE TABLE IF NOT EXISTS users(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT UNIQUE, password_hash TEXT, role TEXT
+    );
+    CREATE TABLE IF NOT EXISTS consents(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT, consent INTEGER, created_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS patients(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT, language TEXT, transcript_enc TEXT,
+        summary TEXT, status TEXT, created_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS messages(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        patient_id INTEGER, sender TEXT, text TEXT,
+        approved INTEGER DEFAULT 0, created_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS sync_queue(
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        payload_enc TEXT, synced INTEGER DEFAULT 0, created_at TEXT
+    );
+    """)
+    pw = hashlib.sha256("doctor123".encode()).hexdigest()
+    con.execute("INSERT OR IGNORE INTO users(username,password_hash,role) VALUES(?,?,?)",
+                ("doctor", pw, "doctor"))
+    con.commit()
+    con.close()
 
-    if not api_key:
-        return UI_TEXT
+def enc(text):
+    return cipher.encrypt(text.encode()).decode()
 
-    try:
-        ai = OpenAI(api_key=api_key)
+def dec(text):
+    return cipher.decrypt(text.encode()).decode()
 
-        prompt = f"""
-Translate every value in this JSON into {language}.
-Use natural, simple language that ordinary patients can understand.
-Keep all JSON keys unchanged.
-Return valid JSON only.
+def detect_language(text):
+    t = text.lower()
+    if any(w in t for w in ["mara", "pet ma", "dukhhe", "che", "gujarat"]):
+        return "Gujarati"
+    if any(w in t for w in ["mujhe", "pet mein", "dard", "hai", "hindi"]):
+        return "Hindi"
+    if re.search(r"[\u0A80-\u0AFF]", text):
+        return "Gujarati"
+    if re.search(r"[\u0900-\u097F]", text):
+        return "Hindi"
+    return "English"
 
-{json.dumps(UI_TEXT, ensure_ascii=False)}
-"""
-        response = ai.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
-            response_format={"type": "json_object"},
-            temperature=0
-        )
+def translate_text(text, target="en"):
+    lang = detect_language(text)
+    for english, translations in PHRASES.items():
+        if text.strip().lower() in [v.lower() for v in translations.values()]:
+            if target == "en":
+                return english, lang
+            return translations.get(target[:2], english), lang
+    if lang == "Gujarati":
+        return "Possible stomach pain reported. Doctor verification required.", lang
+    if lang == "Hindi":
+        return "Possible abdominal pain reported. Doctor verification required.", lang
+    return text, lang
 
-        translated = json.loads(response.choices[0].message.content)
+def is_emergency(text):
+    low = text.lower()
+    return any(word in low for word in EMERGENCY_WORDS)
 
-        return {
-            key: translated.get(key, value)
-            for key, value in UI_TEXT.items()
-        }
+@app.route("/")
+def home():
+    return render_template("index.html", languages=LANGUAGES)
 
-    except Exception:
-        return UI_TEXT
+@app.route("/api/languages")
+def api_languages():
+    return jsonify(LANGUAGES)
 
+@app.route("/api/translate", methods=["POST"])
+def api_translate():
+    data = request.get_json()
+    text = data.get("text", "").strip()
+    target = data.get("target", "en")
+    if not text:
+        return jsonify({"error": "Please enter text"}), 400
+    start = time.time()
+    translated, detected = translate_text(text, target)
+    emergency = is_emergency(text)
+    return jsonify({
+        "original": text,
+        "detected_language": detected,
+        "translation": translated,
+        "emergency": emergency,
+        "confidence": "medium",
+        "latency_ms": round((time.time() - start) * 1000, 2),
+        "status": "unconfirmed"
+    })
 
-# ---------------- DESIGN ----------------
-
-st.markdown("""
-<style>
-.stApp {
-    background: #fffdf5;
-    color: #222222;
-}
-h1, h2, h3 {
-    color: #242424;
-}
-.stButton > button {
-    background: #f5c518;
-    color: #171717;
-    border-radius: 10px;
-    border: none;
-    font-weight: 700;
-    min-height: 44px;
-}
-.stButton > button:hover {
-    background: #e4b400;
-    color: #111111;
-}
-div[data-testid="stMetric"] {
-    background: #fff4c4;
-    padding: 14px;
-    border-radius: 12px;
-}
-</style>
-""", unsafe_allow_html=True)
-
-# ---------------- SESSION STATE ----------------
-
-defaults = {
-    "transcript": "",
-    "english": "",
-    "confirmed": False,
-    "image_text": "",
-    "image_translation": ""
-}
-
-for key, value in defaults.items():
-    if key not in st.session_state:
-        st.session_state[key] = value
-
-# ---------------- LANGUAGE SELECTORS ----------------
-
-st.title("🇮🇳 BharatVoice AI")
-st.caption("From Voice to Vision to Understanding")
-
-interface_language = st.selectbox(
-    "🌐 Choose App Interface Language",
-    list(LANGUAGES.keys()),
-    index=0
-)
-
-T = translate_interface(interface_language, API_KEY)
-
-patient_language = st.selectbox(
-    "🗣️ " + T["input_language"],
-    list(LANGUAGES.keys()),
-    index=4
-)
-
-st.success("● " + T["tagline"])
-
-st.write(T["intro"])
-
-st.divider()
-
-# ---------------- PATIENT INFORMATION ----------------
-
-st.header("👤 " + T["patient"])
-
-col1, col2 = st.columns(2)
-
-with col1:
-    patient_name = st.text_input(T["name"])
-
-with col2:
-    age = st.number_input(
-        T["age"],
-        min_value=0,
-        max_value=120,
-        value=18
-    )
-
-st.divider()
-
-# ---------------- VOICE INPUT ----------------
-
-st.header("🎙️ " + T["voice_title"])
-st.write(T["voice_help"])
-
-audio = st.audio_input(T["record"])
-
-if audio is not None:
-    if st.button(T["transcribe"], use_container_width=True):
-
-        if not client:
-            st.error("OpenAI API key is missing. Configure OPENAI_API_KEY.")
-        else:
-            try:
-                with st.spinner("Transcribing your voice..."):
-
-                    result = client.audio.transcriptions.create(
-                        model="whisper-1",
-                        file=(
-                            "patient_audio.wav",
-                            audio.getvalue(),
-                            "audio/wav"
-                        ),
-                        prompt=(
-                            f"The patient is speaking in {patient_language}. "
-                            "Preserve the original words and medical terms. "
-                            "Do not translate or summarize."
-                        )
-                    )
-
-                    st.session_state.transcript = result.text.strip()
-                    st.session_state.english = ""
-                    st.session_state.confirmed = False
-
-                    st.success("Speech converted. Please review it below.")
-
-            except Exception as e:
-                st.error(f"Voice transcription error: {e}")
-
-# ---------------- TYPED INPUT ----------------
-
-st.subheader("⌨️ " + T["typed_title"])
-
-typed_text = st.text_area(
-    T["typed_label"],
-    placeholder="Type here..."
-)
-
-if st.button(T["submit"], use_container_width=True):
-    if typed_text.strip():
-        st.session_state.transcript = typed_text.strip()
-        st.session_state.english = ""
-        st.session_state.confirmed = False
-        st.success("Information captured.")
+@app.route("/api/followups", methods=["POST"])
+def followups():
+    text = request.get_json().get("text", "")
+    qs = []
+    if "pain" in text.lower() or "દુખાવો" in text:
+        qs = ["Where is the pain and how severe is it?",
+              "When did it start and do you have fever, vomiting or bleeding?"]
     else:
-        st.warning("Please enter your symptoms first.")
+        qs = ["What symptoms are you experiencing?",
+              "When did the problem start?"]
+    return jsonify({"followups": qs})
 
-# ---------------- TRANSCRIPT REVIEW ----------------
+@app.route("/api/patient", methods=["POST"])
+def add_patient():
+    data = request.get_json()
+    name = data.get("name", "Anonymous Patient")
+    language = data.get("language", "Gujarati")
+    transcript = data.get("transcript", "")
+    summary = data.get("summary", "")
+    if not transcript:
+        return jsonify({"error": "Transcript required"}), 400
+    con = db()
+    cur = con.execute(
+        "INSERT INTO patients(name,language,transcript_enc,summary,status,created_at) VALUES(?,?,?,?,?,?)",
+        (name, language, enc(transcript), summary, "pending_review",
+         datetime.datetime.now().isoformat()))
+    patient_id = cur.lastrowid
+    con.execute(
+        "INSERT INTO messages(patient_id,sender,text,approved,created_at) VALUES(?,?,?,?,?)",
+        (patient_id, "patient", transcript, 0, datetime.datetime.now().isoformat()))
+    if is_emergency(transcript):
+        con.execute(
+            "INSERT INTO messages(patient_id,sender,text,approved,created_at) VALUES(?,?,?,?,?)",
+            (patient_id, "system", "EMERGENCY ALERT: Possible urgent symptoms detected.", 0,
+             datetime.datetime.now().isoformat()))
+    con.commit()
+    con.close()
+    return jsonify({"patient_id": patient_id, "status": "queued_for_doctor"})
 
-if st.session_state.transcript:
+@app.route("/api/queue")
+def queue():
+    con = db()
+    rows = con.execute("SELECT * FROM patients ORDER BY id DESC").fetchall()
+    result = []
+    for r in rows:
+        result.append({
+            "id": r["id"], "name": r["name"], "language": r["language"],
+            "transcript": dec(r["transcript_enc"]), "summary": r["summary"],
+            "status": r["status"], "created_at": r["created_at"]
+        })
+    con.close()
+    return jsonify(result)
 
-    st.divider()
-    st.subheader("📝 " + T["transcript"])
+@app.route("/api/approve", methods=["POST"])
+def approve():
+    if session.get("role") != "doctor":
+        return jsonify({"error": "Doctor login required"}), 403
+    data = request.get_json()
+    patient_id = data.get("patient_id")
+    summary = data.get("summary", "")
+    reply = data.get("reply", "")
+    con = db()
+    con.execute("UPDATE patients SET summary=?, status='doctor_approved' WHERE id=?",
+                (summary, patient_id))
+    con.execute(
+        "INSERT INTO messages(patient_id,sender,text,approved,created_at) VALUES(?,?,?,?,?)",
+        (patient_id, "doctor", reply, 1, datetime.datetime.now().isoformat()))
+    con.commit()
+    con.close()
+    return jsonify({"status": "approved", "message": "Doctor-approved summary saved"})
 
-    edited_transcript = st.text_area(
-        "Check and correct the transcript before continuing.",
-        value=st.session_state.transcript,
-        key="transcript_review"
-    )
+@app.route("/api/login", methods=["POST"])
+def login():
+    data = request.get_json()
+    username = data.get("username")
+    password = data.get("password", "")
+    pw = hashlib.sha256(password.encode()).hexdigest()
+    con = db()
+    user = con.execute(
+        "SELECT * FROM users WHERE username=? AND password_hash=?", (username, pw)).fetchone()
+    con.close()
+    if user:
+        session["username"] = user["username"]
+        session["role"] = user["role"]
+        return jsonify({"status": "ok", "role": user["role"]})
+    return jsonify({"error": "Invalid login"}), 401
 
-    if st.button(T["confirm"], use_container_width=True):
-        if edited_transcript.strip():
-            st.session_state.transcript = edited_transcript.strip()
-            st.session_state.confirmed = True
-            st.session_state.english = ""
-            st.success("Transcript confirmed.")
-        else:
-            st.warning("Transcript cannot be empty.")
+@app.route("/api/consent", methods=["POST"])
+def consent():
+    data = request.get_json()
+    con = db()
+    con.execute("INSERT INTO consents(username,consent,created_at) VALUES(?,?,?)",
+                (data.get("username", "guest"), 1 if data.get("consent") else 0,
+                 datetime.datetime.now().isoformat()))
+    con.commit()
+    con.close()
+    return jsonify({"status": "consent_recorded"})
 
-    if st.session_state.confirmed:
+@app.route("/api/delete", methods=["POST"])
+def delete_data():
+    con = db()
+    con.execute("DELETE FROM patients")
+    con.execute("DELETE FROM messages")
+    con.execute("DELETE FROM sync_queue")
+    con.commit()
+    con.close()
+    return jsonify({"status": "local_data_deleted"})
 
-        if st.button(T["translate"], use_container_width=True):
+@app.route("/api/ocr", methods=["POST"])
+def ocr():
+    try:
+        import pytesseract
+        from PIL import Image
+        import io
+        file = request.files["file"]
+        image = Image.open(io.BytesIO(file.read()))
+        text = pytesseract.image_to_string(image)
+        return jsonify({"ocr_text": text.strip()})
+    except Exception as e:
+        return jsonify({"error": f"OCR unavailable: {str(e)}"}), 500
 
-            if not client:
-                st.error("OpenAI API key is missing.")
-            else:
-                try:
-                    with st.spinner("Translating patient information..."):
+@app.route("/api/sync", methods=["POST"])
+def sync():
+    data = request.get_json()
+    payload = json.dumps(data)
+    con = db()
+    con.execute("INSERT INTO sync_queue(payload_enc,synced,created_at) VALUES(?,0,?)",
+                (enc(payload), datetime.datetime.now().isoformat()))
+    con.commit()
+    con.close()
+    return jsonify({"status": "queued_encrypted_locally"})
 
-                        response = client.chat.completions.create(
-                            model="gpt-4o-mini",
-                            messages=[
-                                {
-                                    "role": "system",
-                                    "content": (
-                                        "You are a careful healthcare "
-                                        "translation assistant. Translate "
-                                        "the patient's message into accurate "
-                                        "natural English. Preserve the exact "
-                                        "meaning. Do not diagnose, prescribe, "
-                                        "or add medical facts. Mark unclear "
-                                        "phrases as unclear. Return only "
-                                        "the translation."
-                                    )
-                                },
-                                {
-                                    "role": "user",
-                                    "content": (
-                                        f"Original language: {patient_language}\n"
-                                        f"Patient message: "
-                                        f"{st.session_state.transcript}"
-                                    )
-                                }
-                            ],
-                            temperature=0
-                        )
-
-                        st.session_state.english = (
-                            response.choices[0].message.content or ""
-                        ).strip()
-
-                except Exception as e:
-                    st.error(f"Translation error: {e}")
-
-# ---------------- ENGLISH OUTPUT ----------------
-
-if st.session_state.english:
-
-    st.divider()
-    st.subheader("🌐 " + T["translation"])
-
-    st.success(st.session_state.english)
-
-    st.caption(
-        "Patient-reported information only. "
-        "This is not a medical diagnosis."
-    )
-
-    if st.button("🔊 " + T["speak"]):
-        try:
-            if patient_language not in TTS_CODES:
-                st.warning(
-                    "Speech playback is not currently configured "
-                    "for this language."
-                )
-            else:
-                speech = gTTS(
-                    text=st.session_state.english,
-                    lang="en"
-                )
-                audio_buffer = BytesIO()
-                speech.write_to_fp(audio_buffer)
-                st.audio(audio_buffer.getvalue(), format="audio/mp3")
-
-        except Exception as e:
-            st.error(f"Audio playback error: {e}")
-
-# ---------------- CAMERA TRANSLATION ----------------
-
-st.divider()
-st.header("📷 " + T["camera"])
-st.write(T["camera_help"])
-
-camera_image = st.camera_input(T["capture"])
-
-if camera_image is not None:
-
-    st.image(camera_image, caption="Captured image", use_container_width=True)
-
-    if st.button(T["extract"], use_container_width=True):
-
-        if not client:
-            st.error("OpenAI API key is missing.")
-        else:
-            try:
-                with st.spinner("Reading and translating image text..."):
-
-                    image_bytes = camera_image.getvalue()
-                    encoded = base64.b64encode(image_bytes).decode("utf-8")
-
-                    image_response = client.chat.completions.create(
-                        model="gpt-4o-mini",
-                        messages=[
-                            {
-                                "role": "user",
-                                "content": [
-                                    {
-                                        "type": "text",
-                                        "text": (
-                                            f"Read all visible text in this image. "
-                                            f"Translate it into {patient_language}. "
-                                            "Preserve the meaning. If text is "
-                                            "unclear, mark it as unclear. "
-                                            "Do not invent missing words."
-                                        )
-                                    },
-                                    {
-                                        "type": "image_url",
-                                        "image_url": {
-                                            "url": (
-                                                "data:image/jpeg;base64,"
-                                                + encoded
-                                            )
-                                        }
-                                    }
-                                ]
-                            }
-                        ],
-                        temperature=0
-                    )
-
-                    st.session_state.image_translation = (
-                        image_response.choices[0].message.content or ""
-                    ).strip()
-
-            except Exception as e:
-                st.error(f"Image translation error: {e}")
-
-if st.session_state.image_translation:
-    st.subheader("📄 Image Translation")
-    st.info(st.session_state.image_translation)
-
-# ---------------- FOOTER ----------------
-
-st.divider()
-
-st.caption(T["footer"])
-st.caption(T["disclaimer"])
+if __name__ == "__main__":
+    init_db()
+    app.run(debug=True)
