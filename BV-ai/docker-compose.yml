@@ -1,0 +1,13 @@
+services:
+  bharatvoice:
+    build: .
+    ports:
+      - "5000:5000"
+    env_file:
+      - .env
+    volumes:
+      - bharatvoice_data:/app/data
+    restart: unless-stopped
+
+volumes:
+  bharatvoice_data:
