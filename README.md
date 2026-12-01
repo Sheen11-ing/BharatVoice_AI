@@ -37,6 +37,22 @@ It also converts patient responses into structured summaries that doctors can re
 - **Containerization:** Docker and Docker Compose
 - **API Documentation:** FastAPI Swagger UI
 
+# BharatVoice AI
+
+BharatVoice AI is a voice-first, multilingual healthcare communication assistant.
+
+## Features
+- Gujarati, Hindi, English and major Indian language support
+- Voice input using Chrome/Edge speech recognition
+- Translation engine using Google Translate
+- OCR for prescriptions using Tesseract
+- Encrypted local health records
+- Doctor review, edit and approval workflow
+- Emergency keyword detection and Call 112
+- Offline-ready sync queue
+- Role-based access for patients, doctors and admins
+- 22 Scheduled Languages of India plus English
+
 ## Run locally
 ```bash
 pip install -r requirements.txt
@@ -51,3 +67,6 @@ docker compose up --build
 ```
 
 Open: http://localhost:5000
+
+## Important
+This system assists communication only. It does not diagnose, prescribe, or replace a qualified doctor.
