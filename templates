@@ -1,156 +1,222 @@
 <!DOCTYPE html>
-<html lang="en">
+<html>
 <head>
-<meta charset="UTF-8">
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BharatVoice AI</title>
 <style>
-body{font-family:Arial,sans-serif;background:#f4f8fa;color:#0f2b46;margin:0}
-header{background:#0b3d5c;color:#fff;padding:18px}
-h1{margin:0;color:#fff}
-.teal{color:#00a99d}
-.card{background:#fff;border-radius:12px;padding:16px;margin:14px;box-shadow:0 2px 8px #d7e3e8}
-button{background:#00a99d;color:#fff;border:0;padding:12px 16px;border-radius:8px;font-size:16px;cursor:pointer}
-button.navy{background:#0b3d5c}
-button.red{background:#d32f2f}
-input,select,textarea{width:100%;padding:10px;margin:6px 0;border:1px solid #b8cdd6;border-radius:8px}
-.alert{background:#ffebee;color:#b71c1c;padding:10px;border-radius:8px;margin-top:8px}
-.ok{background:#e8f5e9;color:#1b5e20;padding:10px;border-radius:8px;margin-top:8px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px}
+body{font-family:Arial;margin:0;background:#f4f8fa;color:#0b2545}
+header{background:#ffffff;border-bottom:3px solid #00897b;padding:16px}
+h1{margin:0;color:#0b2545}
+.container{padding:16px;max-width:1100px;margin:auto}
+.card{background:white;border-radius:12px;padding:16px;margin-bottom:16px;border:1px solid #dbe7ea}
+button{background:#00897b;color:white;border:none;padding:12px 16px;border-radius:8px;font-size:16px;cursor:pointer}
+button.secondary{background:#0b2545}
+button.danger{background:#c62828}
+input,select,textarea{width:100%;padding:12px;margin:8px 0;border:1px solid #b8c9ce;border-radius:8px;font-size:16px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+.badge{padding:4px 10px;border-radius:20px;font-size:12px;background:#e0f2f1;color:#00695c}
+.urgent{background:#ffebee;color:#b71c1c;border:1px solid #ef9a9a;padding:10px;border-radius:8px}
 table{width:100%;border-collapse:collapse}
-td,th{border-bottom:1px solid #dfe9ed;padding:8px;text-align:left}
+th,td{padding:10px;border-bottom:1px solid #e0e0e0;text-align:left}
 </style>
 </head>
 <body>
 <header>
-<h1>BharatVoice AI <span class="teal">♥</span></h1>
-<p>Demo portal · voice to vision to understanding</p>
-<p>Online <button class="red" onclick="call112()">Call 112</button></p>
+<div class="container" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap">
+<h1>♥ BharatVoice AI</h1>
+<div>
+<span id="onlineStatus" class="badge">Online</span>
+<button class="danger" onclick="call112()">Call 112</button>
+</div>
+</div>
 </header>
 
+<div class="container">
 <div class="card">
-<h3>Patient / Doctor Login</h3>
-<input id="username" placeholder="Username">
+<h2>Patient / Doctor Access</h2>
+<input id="email" placeholder="Email">
 <input id="password" type="password" placeholder="Password">
+<select id="role">
+<option value="patient">Patient</option>
+<option value="doctor">Doctor</option>
+</select>
 <button onclick="login()">Login</button>
-<p>Doctor demo login: <b>doctor / doctor123</b></p>
-<div id="loginStatus"></div>
+<button class="secondary" onclick="register()">Register</button>
+<p id="authMessage"></p>
 </div>
 
+<div class="grid">
 <div class="card">
-<h3>Speak or Type</h3>
-<select id="target">
-<option value="en">English</option><option value="gu">Gujarati</option>
-<option value="hi">Hindi</option><option value="bn">Bengali</option>
-<option value="mr">Marathi</option><option value="ta">Tamil</option>
-<option value="te">Telugu</option><option value="kn">Kannada</option>
-<option value="ml">Malayalam</option><option value="pa">Punjabi</option>
+<h2>Speak or Type</h2>
+<select id="targetLanguage">
+<option value="en">English</option>
+<option value="gu">Gujarati</option>
+<option value="hi">Hindi</option>
+<option value="bn">Bengali</option>
+<option value="ta">Tamil</option>
+<option value="te">Telugu</option>
+<option value="mr">Marathi</option>
+<option value="kn">Kannada</option>
+<option value="ml">Malayalam</option>
+<option value="pa">Punjabi</option>
 <option value="or">Odia</option>
 </select>
-<textarea id="text" rows="3" placeholder="Type or speak here"></textarea>
+<textarea id="inputText" rows="3" placeholder="Example: Mara pet ma dukhhe che"></textarea>
 <button onclick="startMic()">🎤 Speak</button>
-<button onclick="translateNow()">Translate</button>
-<button onclick="speak()">🔊 Voice</button>
-<label><input type="checkbox" id="slow"> Slow and clear mode</label>
-<div id="result"></div>
+<button class="secondary" onclick="translateNow()">Translate</button>
+<div id="translationResult"></div>
+<div id="followups"></div>
+<button onclick="saveRecord()">Save unconfirmed summary</button>
 </div>
 
 <div class="card">
-<h3>Patient Intake</h3>
-<input id="pname" placeholder="Patient name">
-<textarea id="summary" rows="3" placeholder="Auto-filled summary"></textarea>
+<h2>Prescription OCR</h2>
+<input type="file" id="ocrFile" accept="image/*">
+<button onclick="runOCR()">Scan and Read</button>
+<pre id="ocrResult">No scan yet.</pre>
+</div>
+
+<div class="card">
+<h2>Doctor Review</h2>
+<button onclick="loadRecords()">Load Queue</button>
+<div id="recordQueue"></div>
+</div>
+
+<div class="card">
+<h2>Languages and States</h2>
+<input id="languageSearch" placeholder="Search language or state" onkeyup="filterLanguages()">
+<div id="languageList"></div>
+</div>
+
+<div class="card">
+<h2>Privacy and Settings</h2>
 <label><input type="checkbox" id="consent"> I consent to processing my voice and records for care</label>
-<button onclick="savePatient()">Save for doctor review</button>
-<div id="saveStatus"></div>
+<button class="danger" onclick="deleteData()">Delete My Data</button>
 </div>
-
-<div class="card">
-<h3>Snap, Translate & Speak</h3>
-<input type="file" id="scan" accept="image/*">
-<button onclick="runOCR()">Run OCR</button>
-<div id="ocrResult"></div>
 </div>
-
-<div class="card">
-<h3>Doctor Queue</h3>
-<button onclick="loadQueue()">Refresh queue</button>
-<div id="queue"></div>
 </div>
 
 <script>
-let recognition;
+let micRecognition;
 
-function call112(){window.location.href="tel:112"}
+function setOnline(status){
+  document.getElementById("onlineStatus").innerText = status ? "Online" : "Offline";
+}
+
+function call112(){ window.location.href = "tel:112"; }
 
 function login(){
-fetch("/api/login",{method:"POST",headers:{"Content-Type":"application/json"},
-body:JSON.stringify({username:username.value,password:password.value})})
-.then(r=>r.json()).then(d=>{
-loginStatus.innerHTML=d.role?`<div class="ok">Logged in as ${d.role}</div>`:`<div class="alert">${d.error}</div>`;
-});
+  fetch("/login", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({
+      email:email.value,
+      password:password.value
+    })
+  }).then(r=>r.json()).then(d=>{
+    authMessage.innerText = d.ok ? "Logged in as " + d.role : d.error;
+  });
+}
+
+function register(){
+  fetch("/register", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({
+      name:email.value,
+      email:email.value,
+      password:password.value,
+      role:role.value,
+      language:targetLanguage.value
+    })
+  }).then(r=>r.json()).then(d=>{
+    authMessage.innerText = d.ok ? "Registered. Please login." : d.error;
+  });
 }
 
 function startMic(){
-if(!("webkitSpeechRecognition" in window)){
-result.innerHTML='<div class="alert">Speech recognition needs Chrome or Edge.</div>';return;
-}
-recognition=new webkitSpeechRecognition();
-recognition.lang="gu-IN";
-recognition.onresult=e=>{text.value=e.results[0][0].transcript;translateNow()};
-recognition.onerror=()=>{result.innerHTML='<div class="alert">I could not hear clearly. Please repeat slowly or type.</div>'};
-recognition.start();
+  if(!("webkitSpeechRecognition" in window)){
+    authMessage.innerText = "Speech recognition works only in Chrome or Edge.";
+    return;
+  }
+  micRecognition = new webkitSpeechRecognition();
+  micRecognition.lang = "gu-IN";
+  micRecognition.start();
+  micRecognition.onresult = e=>{
+    inputText.value = e.results[0][0].transcript;
+    translateNow();
+  };
+  micRecognition.onerror = ()=>{
+    authMessage.innerText = "I could not hear clearly. Please repeat slowly or type.";
+  };
 }
 
 function translateNow(){
-fetch("/api/translate",{method:"POST",headers:{"Content-Type":"application/json"},
-body:JSON.stringify({text:text.value,target:target.value})})
-.then(r=>r.json()).then(d=>{
-result.innerHTML=`<div class="ok"><b>Detected:</b> ${d.detected_language}<br>
-<b>English meaning:</b> ${d.translation}<br><b>Latency:</b> ${d.latency_ms} ms<br>
-${d.emergency?'<div class="alert">Possible emergency symptoms detected. Use Call 112 if urgent.</div>':''}</div>`;
-summary.value=d.translation;
-fetch("/api/followups",{method:"POST",headers:{"Content-Type":"application/json"},
-body:JSON.stringify({text:text.value})})
-.then(r=>r.json()).then(f=>{
-result.innerHTML+="<p><b>Follow-ups:</b><br>"+f.followups.join("<br>")+"</p>";
-});
-});
+  fetch("/api/translate", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({text:inputText.value,target:targetLanguage.value})
+  }).then(r=>r.json()).then(d=>{
+    let urgent = d.emergency ? `<div class="urgent">Emergency symptoms detected. Call 112 or visit nearest emergency department.</div>` : "";
+    translationResult.innerHTML = urgent +
+      `<p><b>Original:</b> ${d.original}</p>
+       <p><b>English meaning:</b> ${d.translation}</p>
+       <p><b>Detected:</b> ${d.detected_language} | Latency: ${d.latency_ms} ms</p>
+       <p><b>Status:</b> Unconfirmed until doctor verifies.</p>`;
+    followups.innerHTML = d.followups.map(q=>`<p>Follow-up: ${q}</p>`).join("");
+  });
 }
 
-function speak(){
-let u=new SpeechSynthesisUtterance(result.innerText);
-u.lang=target.value==="gu"?"gu-IN":"en-IN";
-u.rate=slow.checked?0.6:1;
-speechSynthesis.speak(u);
+function saveRecord(){
+  fetch("/api/records", {
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({
+      original:inputText.value,
+      detected_language:"auto",
+      translation:translationResult.innerText,
+      summary:translationResult.innerText,
+      consent:consent.checked
+    })
+  }).then(r=>r.json()).then(d=>{
+    translationResult.innerHTML += `<p>Saved as unconfirmed. Record ID: ${d.record_id}</p>`;
+  });
 }
 
-function savePatient(){
-if(!consent.checked){saveStatus.innerHTML='<div class="alert">Consent required.</div>';return}
-fetch("/api/patient",{method:"POST",headers:{"Content-Type":"application/json"},
-body:JSON.stringify({name:pname.value,language:target.value,transcript:text.value,summary:summary.value})})
-.then(r=>r.json()).then(d=>saveStatus.innerHTML=`<div class="ok">Saved. ${d.status}</div>`);
-}
-
-function loadQueue(){
-fetch("/api/queue").then(r=>r.json()).then(rows=>{
-queue.innerHTML="<table><tr><th>Patient</th><th>Language</th><th>Transcript</th><th>Status</th><th>Action</th></tr>"+
-rows.map(r=>`<tr><td>${r.name}</td><td>${r.language}</td><td>${r.transcript}</td><td>${r.status}</td>
-<td><button onclick="approve(${r.id})">Approve</button></td></tr>`).join("")+"</table>";
-});
-}
-
-function approve(id){
-fetch("/api/approve",{method:"POST",headers:{"Content-Type":"application/json"},
-body:JSON.stringify({patient_id:id,summary:summary.value,reply:"Your information has been reviewed by the doctor."})})
-.then(r=>r.json()).then(d=>{alert(d.message);loadQueue()});
+function loadRecords(){
+  fetch("/api/records").then(r=>r.json()).then(rows=>{
+    recordQueue.innerHTML = `<table><tr><th>Patient</th><th>Original</th><th>Translation</th><th>Status</th></tr>` +
+      rows.map(r=>`<tr><td>${r.patient_id}</td><td>${r.original_text}</td><td>${r.english_text}</td><td>${r.status}</td></tr>`).join("") +
+      `</table>`;
+  });
 }
 
 function runOCR(){
-let fd=new FormData();fd.append("file",scan.files[0]);
-fetch("/api/ocr",{method:"POST",body:fd}).then(r=>r.json()).then(d=>{
-ocrResult.innerHTML=d.ocr_text?`<div class="ok"><b>Reading:</b><br>${d.ocr_text}</div>`:`<div class="alert">${d.error}</div>`;
-});
+  let file = ocrFile.files[0];
+  if(!file) return;
+  let form = new FormData();
+  form.append("file", file);
+  fetch("/api/ocr",{method:"POST",body:form}).then(r=>r.json()).then(d=>{
+    ocrResult.innerText = d.text || d.error;
+  });
 }
+
+function deleteData(){
+  fetch("/api/delete-data",{method:"POST"}).then(r=>r.json()).then(()=>{
+    alert("Data deleted.");
+  });
+}
+
+function filterLanguages(){
+  let q = languageSearch.value.toLowerCase();
+  languageList.innerHTML = Object.entries(languages)
+    .filter(([lang,states])=>lang.toLowerCase().includes(q)||states.join(" ").toLowerCase().includes(q))
+    .map(([lang,states])=>`<p><b>${lang}</b> — ${states.join(", ")}</p>`).join("");
+}
+
+languageList.innerHTML = Object.entries(languages)
+  .map(([lang,states])=>`<p><b>${lang}</b> — ${states.join(", ")}</p>`).join("");
 </script>
 </body>
 </html>
