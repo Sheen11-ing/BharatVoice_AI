@@ -4,9 +4,10 @@ services:
     ports:
       - "5000:5000"
     environment:
-      - SECRET_KEY=change-this-secret-key
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in your environment or .env file}
     volumes:
-      - bharat_data:/app/data
+      - bharatvoice_data:/app/data
+    restart: unless-stopped
 
 volumes:
-  bharat_data:
+  bharatvoice_data:
