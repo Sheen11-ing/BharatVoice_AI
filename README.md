@@ -37,65 +37,17 @@ It also converts patient responses into structured summaries that doctors can re
 - **Containerization:** Docker and Docker Compose
 - **API Documentation:** FastAPI Swagger UI
 
-## ⚙️ Installation & Setup
-
-### 1. Clone the repository
-
-```bash
-git clone https://github.com/YOUR-USERNAME/BharatVoice-AI.git
-cd BharatVoice-AI
-```
-
-### 2. Create a virtual environment
-
-```bash
-python -m venv .venv
-```
-
-### 3. Activate the environment
-
-Windows PowerShell:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-### 4. Install dependencies
-
+## Run locally
 ```bash
 pip install -r requirements.txt
+python app.py
 ```
 
-### 5. Run the application
+Open: http://localhost:5000
 
-```bash
-streamlit run app.py
-```
-
-### 6. Run using Docker
-
+## Run with Docker
 ```bash
 docker compose up --build
 ```
 
-## 🌍 Social Impact
-
-BharatVoice AI aims to make healthcare communication more inclusive by helping patients express themselves in their own languages, regardless of their literacy level or regional background.
-
-## 🔐 Safety & Privacy
-
-- Does not diagnose diseases or prescribe medicines.
-- Medical summaries are based on patient-reported information.
-- Doctors remain responsible for reviewing and verifying information.
-- Sensitive patient information should be handled securely.
-
-## 🎯 Vision
-
-**Every patient deserves to be heard, understood and cared for — in their own language.**
-
----
-
-### Built with ❤️ for accessible healthcare in India.
-
-**Project:** BharatVoice AI  
-**Category:** AI for Social Impact | Healthcare Technology
+Open: http://localhost:5000
