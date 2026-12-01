@@ -1,171 +1,83 @@
-import os
 import json
-import base64
+import os
 import sqlite3
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from functools import wraps
+from pathlib import Path
 
-from flask import Flask, request, jsonify, render_template, session, redirect, url_for, flash
-from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
-from werkzeug.security import generate_password_hash, check_password_hash
 from cryptography.fernet import Fernet
-from langdetect import detect
 from deep_translator import GoogleTranslator
-import pytesseract
+from flask import Flask, jsonify, render_template, request
+from flask_login import LoginManager, UserMixin, current_user, login_required, login_user, logout_user
+from langdetect import detect
 from PIL import Image
+import pytesseract
+from werkzeug.security import check_password_hash, generate_password_hash
+from werkzeug.utils import secure_filename
 
-app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "bharatvoice-dev-secret")
+BASE_DIR = Path(__file__).resolve().parent
+DATA_DIR = BASE_DIR / "data"
+DATA_DIR.mkdir(exist_ok=True)
+UPLOAD_DIR = BASE_DIR / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+DB_PATH = DATA_DIR / "bharatvoice.db"
 
-DB_PATH = "data/bharatvoice.db"
-KEY_PATH = "data/secret.key"
-os.makedirs("data", exist_ok=True)
-os.makedirs("uploads", exist_ok=True)
+def load_or_create_secret(path: Path) -> bytes:
+    if not path.exists():
+        path.write_bytes(Fernet.generate_key())
+    return path.read_bytes()
 
-if not os.path.exists(KEY_PATH):
-    with open(KEY_PATH, "wb") as f:
-        f.write(Fernet.generate_key())
-
-with open(KEY_PATH, "rb") as f:
-    cipher = Fernet(f.read())
+app = Flask(__name__, template_folder="templates")
+secret_path = DATA_DIR / "flask_secret.key"
+app.secret_key = os.environ.get("SECRET_KEY") or load_or_create_secret(secret_path).decode()
+app.config.update(
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    MAX_CONTENT_LENGTH=8 * 1024 * 1024,
+)
+cipher = Fernet(load_or_create_secret(DATA_DIR / "fernet.key"))
 
 login_manager = LoginManager()
-login_manager.login_view = "login"
+login_manager.login_view = "index"
 login_manager.init_app(app)
 
 LANGUAGES = {
-    "Assamese": ["Assam"],
-    "Bengali": ["West Bengal", "Tripura"],
-    "Bodo": ["Assam"],
-    "Dogri": ["Jammu & Kashmir"],
-    "Gujarati": ["Gujarat"],
-    "Hindi": ["Delhi", "Uttar Pradesh", "Bihar", "Madhya Pradesh", "Rajasthan", "Haryana"],
-    "Kannada": ["Karnataka"],
-    "Kashmiri": ["Jammu & Kashmir"],
-    "Konkani": ["Goa"],
-    "Maithili": ["Bihar"],
-    "Malayalam": ["Kerala", "Lakshadweep"],
-    "Manipuri": ["Manipur"],
-    "Marathi": ["Maharashtra", "Goa"],
-    "Nepali": ["Sikkim", "West Bengal"],
-    "Odia": ["Odisha"],
-    "Punjabi": ["Punjab"],
-    "Sanskrit": ["Multiple states"],
-    "Santali": ["Jharkhand", "Odisha", "West Bengal"],
-    "Sindhi": ["Multiple states"],
-    "Tamil": ["Tamil Nadu", "Puducherry"],
-    "Telugu": ["Andhra Pradesh", "Telangana"],
-    "Urdu": ["Jammu & Kashmir", "Telangana", "Uttar Pradesh"],
-    "English": ["Pan-India"]
+    "Assamese": ["Assam"], "Bengali": ["West Bengal", "Tripura"],
+    "Bodo": ["Assam"], "Dogri": ["Jammu & Kashmir"],
+    "Gujarati": ["Gujarat"], "Hindi": ["Delhi", "Uttar Pradesh", "Bihar", "Madhya Pradesh", "Rajasthan", "Haryana"],
+    "Kannada": ["Karnataka"], "Kashmiri": ["Jammu & Kashmir"],
+    "Konkani": ["Goa"], "Maithili": ["Bihar"],
+    "Malayalam": ["Kerala", "Lakshadweep"], "Manipuri": ["Manipur"],
+    "Marathi": ["Maharashtra", "Goa"], "Nepali": ["Sikkim", "West Bengal"],
+    "Odia": ["Odisha"], "Punjabi": ["Punjab"], "Sanskrit": ["Multiple states"],
+    "Santali": ["Jharkhand", "Odisha", "West Bengal"], "Sindhi": ["Multiple states"],
+    "Tamil": ["Tamil Nadu", "Puducherry"], "Telugu": ["Andhra Pradesh", "Telangana"],
+    "Urdu": ["Jammu & Kashmir", "Telangana", "Uttar Pradesh"], "English": ["Pan-India"]
 }
+LANGUAGE_CODES = {"gu":"Gujarati","hi":"Hindi","en":"English","bn":"Bengali","ta":"Tamil","te":"Telugu","mr":"Marathi","kn":"Kannada","ml":"Malayalam","pa":"Punjabi","or":"Odia"}
+EMERGENCY_WORDS = ["chest pain","difficulty breathing","breathless","unconscious","severe bleeding","emergency","stroke","fainting","છાતીમાં દુખાવો","શ્વાસ લેવામાં તકલીફ","सीने में दर्द","सांस लेने में तकलीफ"]
 
-PHRASEBOOK = {
-    "I have stomach pain.": {
-        "gu": "મને પેટમાં દુખાવો છે.",
-        "hi": "मुझे पेट में दर्द है।",
-        "bn": "আমার পেটে ব্যথা আছে।",
-        "ta": "எனக்கு வயிற்று வலி உள்ளது.",
-        "te": "నాకు కడుపులో నొప్పి ఉంది.",
-        "mr": "मला पोटदुखी आहे.",
-        "kn": "ನನಗೆ ಹೊಟ್ಟೆ ನೋವು ಇದೆ.",
-        "ml": "എനിക്ക് വയറുവേദനയുണ്ട്.",
-        "pa": "ਮੈਨੂੰ ਪੇਟ ਵਿੱਚ ਦਰਦ ਹੈ।",
-        "or": "ମୋର ପେଟରେ ଯନ୍ତ୍ରଣା ଅଛି।"
-    },
-    "I have fever.": {
-        "gu": "મને તાવ છે.",
-        "hi": "मुझे बुखार है।",
-        "bn": "আমার জ্বর আছে।",
-        "ta": "எனக்கு காய்ச்சல் உள்ளது.",
-        "te": "నాకు జ్వరం ఉంది.",
-        "mr": "मला ताप आहे.",
-        "kn": "ನನಗೆ ಜ್ವರ ಇದೆ.",
-        "ml": "എനിക്ക് പനിയുണ്ട്.",
-        "pa": "ਮੈਨੂੰ ਬੁਖ਼ਾਰ ਹੈ।",
-        "or": "ମୋର ଜ୍ୱର ଅଛି।"
-    },
-    "I have chest pain.": {
-        "gu": "મને છાતીમાં દુખાવો છે.",
-        "hi": "मुझे सीने में दर्द है।",
-        "bn": "আমার বুকে ব্যথা আছে।",
-        "ta": "எனக்கு நெஞ்சில் வலி உள்ளது.",
-        "te": "నాకు ఛాతీలో నొప్పి ఉంది.",
-        "mr": "मला छातीत दुखते आहे.",
-        "kn": "ನನಗೆ ಎದೆ ನೋವು ಇದೆ.",
-        "ml": "എനിക്ക് നെഞ്ചുവേദനയുണ്ട്.",
-        "pa": "ਮੈਨੂੰ ਛਾਤੀ ਵਿੱਚ ਦਰਦ ਹੈ।",
-        "or": "ମୋର ଛାତିରେ ଯନ୍ତ୍ରଣା ଅଛି।"
-    },
-    "I need a doctor.": {
-        "gu": "મને ડૉક્ટરની જરૂર છે.",
-        "hi": "मुझे डॉक्टर की ज़रूरत है।",
-        "bn": "আমার একজন ডাক্তার দরকার।",
-        "ta": "எனக்கு ஒரு மருத்துவர் தேவை.",
-        "te": "నాకు వైద్యుడు కావాలి.",
-        "mr": "मला डॉक्टरची गरज आहे.",
-        "kn": "ನನಗೆ ವೈದ್ಯರ ಅಗತ್ಯವಿದೆ.",
-        "ml": "എനിക്ക് ഒരു ഡോക്ടറെ വേണം.",
-        "pa": "ਮੈਨੂੰ ਡਾਕਟਰ ਦੀ ਲੋੜ ਹੈ।",
-        "or": "ମୋର ଡାକ୍ତର ଦରକାର।"
-    }
-}
-
-EMERGENCY_WORDS = [
-    "chest pain", "breathing", "breathless", "unconscious", "bleeding",
-    "severe", "emergency", "stroke", "fainting", "suicide", "accident",
-    "છાતીમાં દુખાવો", "શ્વાસ", "રક્તસ્રાવ", "बेहोश", "सांस", "खून"
-]
-
-def db():
+def get_db():
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
 
 def init_db():
-    conn = db()
-    conn.executescript("""
-    CREATE TABLE IF NOT EXISTS users (
-        id TEXT PRIMARY KEY,
-        name TEXT,
-        email TEXT UNIQUE,
-        password_hash TEXT,
-        role TEXT,
-        preferred_language TEXT,
-        consent INTEGER DEFAULT 0
-    );
-    CREATE TABLE IF NOT EXISTS records (
-        id TEXT PRIMARY KEY,
-        patient_id TEXT,
-        doctor_id TEXT,
-        original_text TEXT,
-        detected_language TEXT,
-        english_text TEXT,
-        summary TEXT,
-        doctor_note TEXT,
-        status TEXT,
-        consent INTEGER,
-        encrypted_payload TEXT,
-        sync_status TEXT,
-        created_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS sync_queue (
-        id TEXT PRIMARY KEY,
-        record_id TEXT,
-        action TEXT,
-        created_at TEXT
-    );
-    CREATE TABLE IF NOT EXISTS audit_log (
-        id TEXT PRIMARY KEY,
-        user_id TEXT,
-        action TEXT,
-        created_at TEXT
-    );
-    """)
-    conn.commit()
-    conn.close()
-
+    with get_db() as conn:
+        conn.executescript("""
+        CREATE TABLE IF NOT EXISTS users (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, email TEXT UNIQUE NOT NULL,
+            password_hash TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'patient',
+            preferred_language TEXT DEFAULT 'English'
+        );
+        CREATE TABLE IF NOT EXISTS records (
+            id TEXT PRIMARY KEY, patient_id TEXT NOT NULL, encrypted_payload TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'unconfirmed', doctor_note TEXT DEFAULT '',
+            created_at TEXT NOT NULL
+        );
+        """)
 init_db()
 
 class User(UserMixin):
@@ -175,233 +87,216 @@ class User(UserMixin):
         self.email = row["email"]
         self.role = row["role"]
         self.preferred_language = row["preferred_language"]
-        self.consent = row["consent"]
 
 @login_manager.user_loader
 def load_user(user_id):
-    conn = db()
-    row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
-    conn.close()
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
     return User(row) if row else None
 
 def role_required(*roles):
-    def wrapper(fn):
+    def decorator(fn):
         @wraps(fn)
-        def inner(*args, **kwargs):
+        def wrapped(*args, **kwargs):
             if not current_user.is_authenticated:
-                return jsonify({"error": "Login required"}), 401
+                return jsonify(error="Please log in first."), 401
             if current_user.role not in roles:
-                return jsonify({"error": "Access denied"}), 403
+                return jsonify(error="You do not have permission for this action."), 403
             return fn(*args, **kwargs)
-        return inner
-    return wrapper
+        return wrapped
+    return decorator
 
-def encrypt_json(data):
-    return cipher.encrypt(json.dumps(data).encode()).decode()
-
-def decrypt_json(value):
-    return json.loads(cipher.decrypt(value.encode()).decode())
+def payload():
+    return request.get_json(silent=True) or {}
 
 def detect_language_code(text):
     try:
-        lang = detect(text)
+        return detect(text)
     except Exception:
-        lang = "en"
-    mapping = {"gu": "gu", "hi": "hi", "bn": "bn", "ta": "ta", "te": "te",
-               "mr": "mr", "kn": "kn", "ml": "ml", "pa": "pa", "or": "or", "en": "en"}
-    return mapping.get(lang, "en")
+        return "unknown"
 
-def translate_text(text, target="en"):
+def translate_text(text, target):
     try:
         return GoogleTranslator(source="auto", target=target).translate(text)
     except Exception:
-        return "Translation unavailable offline. Original text saved securely."
+        return None
 
-def check_emergency(text):
-    lower = text.lower()
-    return any(word in lower for word in EMERGENCY_WORDS)
+def emergency_flag(text):
+    text_lower = text.lower()
+    return any(term in text_lower for term in EMERGENCY_WORDS)
 
-def generate_followups(text):
+def followup_questions(text):
     t = text.lower()
     questions = []
-    if "pain" in t or "દુખાવો" in text or "दर्द" in text:
-        questions.append("Where is the pain and when did it start?")
-    if "fever" in t or "તાવ" in text or "बुखार" in text:
-        questions.append("What is your temperature and since when?")
+    if any(w in t for w in ["pain", "દુખાવો", "दर्द"]):
+        questions.append("Where is the pain, and when did it start?")
+    if any(w in t for w in ["fever", "તાવ", "बुखार"]):
+        questions.append("When did the fever begin?")
     if not questions:
-        questions.append("Please describe your main symptom and when it started.")
-    questions.append("Do you have any allergy or ongoing medicine?")
+        questions.append("What is your main concern, and when did it begin?")
+    questions.append("Do you have any allergies or current medicines?")
     return questions[:2]
 
-def create_user(name, email, password, role, language):
-    conn = db()
-    user_id = str(uuid.uuid4())
-    conn.execute(
-        "INSERT INTO users VALUES (?,?,?,?,?,?,?)",
-        (user_id, name, email, generate_password_hash(password), role, language, 0)
-    )
-    conn.commit()
-    conn.close()
-    return user_id
-
-@app.route("/")
+@app.get("/")
 def index():
-    return render_template("index.html", languages=LANGUAGES, phrasebook=PHRASEBOOK)
+    return render_template("index.html", languages=LANGUAGES, language_codes=LANGUAGE_CODES)
 
-@app.route("/register", methods=["POST"])
+@app.post("/register")
 def register():
-    data = request.get_json()
+    data = payload()
+    name = str(data.get("name", "")).strip()
+    email = str(data.get("email", "")).strip().lower()
+    password = str(data.get("password", ""))
+    # Public self-registration is patient-only; doctor accounts must be provisioned by the project owner.
+    if not name or len(name) > 100 or "@" not in email or len(password) < 8:
+        return jsonify(error="Enter a name, valid email and password with at least 8 characters."), 400
+    user_id = str(uuid.uuid4())
     try:
-        user_id = create_user(
-            data["name"], data["email"], data["password"],
-            data.get("role", "patient"), data.get("language", "English")
-        )
-        return jsonify({"ok": True, "user_id": user_id})
-    except Exception:
-        return jsonify({"error": "Email already exists"}), 400
+        with get_db() as conn:
+            conn.execute(
+                "INSERT INTO users (id,name,email,password_hash,role,preferred_language) VALUES (?,?,?,?,?,?)",
+                (user_id, name, email, generate_password_hash(password), "patient", str(data.get("language","English")))
+            )
+        return jsonify(ok=True, message="Account created. You can now log in.")
+    except sqlite3.IntegrityError:
+        return jsonify(error="An account with this email already exists."), 409
 
-@app.route("/login", methods=["GET", "POST"])
+@app.post("/login")
 def login():
-    if request.method == "GET":
-        return render_template("login.html")
-    data = request.get_json()
-    conn = db()
-    row = conn.execute("SELECT * FROM users WHERE email=?", (data["email"],)).fetchone()
-    conn.close()
-    if row and check_password_hash(row["password_hash"], data["password"]):
-        login_user(User(row))
-        return jsonify({"ok": True, "role": row["role"]})
-    return jsonify({"error": "Invalid credentials"}), 401
+    data = payload()
+    with get_db() as conn:
+        row = conn.execute("SELECT * FROM users WHERE email=?", (str(data.get("email","")).strip().lower(),)).fetchone()
+    if row and check_password_hash(row["password_hash"], str(data.get("password",""))):
+        login_user(User(row), remember=False)
+        return jsonify(ok=True, name=row["name"], role=row["role"])
+    return jsonify(error="Invalid email or password."), 401
 
-@app.route("/logout")
+@app.post("/logout")
 @login_required
 def logout():
     logout_user()
-    return jsonify({"ok": True})
+    return jsonify(ok=True)
 
-@app.route("/api/translate", methods=["POST"])
+@app.get("/api/me")
+@login_required
+def me():
+    return jsonify(name=current_user.name, role=current_user.role)
+
+@app.post("/api/translate")
 @login_required
 def api_translate():
-    start = time.time()
-    data = request.get_json()
-    text = data.get("text", "").strip()
-    target = data.get("target", "en")
+    started = time.perf_counter()
+    data = payload()
+    text = str(data.get("text","")).strip()
+    target = str(data.get("target","en")).strip()
     if not text:
-        return jsonify({"error": "No text provided"}), 400
-
-    source = detect_language_code(text)
+        return jsonify(error="Please enter or record some text."), 400
+    if len(text) > 5000:
+        return jsonify(error="Text is too long (maximum 5,000 characters)."), 400
+    if target not in set(LANGUAGE_CODES) | {"en"}:
+        return jsonify(error="Unsupported target language."), 400
+    detected = detect_language_code(text)
     translated = translate_text(text, target)
-    emergency = check_emergency(text)
-    latency = round((time.time() - start) * 1000, 2)
+    if translated is None:
+        return jsonify(error="Translation service is unavailable. Check your internet connection and try again.", detected_language=detected), 503
+    return jsonify(
+        original=text, detected_language=detected, translation=translated,
+        emergency=emergency_flag(text), latency_ms=round((time.perf_counter()-started)*1000,2),
+        followups=followup_questions(text),
+        disclaimer="Communication aid only. A qualified clinician must verify all information."
+    )
 
-    return jsonify({
-        "original": text,
-        "detected_language": source,
-        "translation": translated,
-        "emergency": emergency,
-        "latency_ms": latency,
-        "confidence": "medium",
-        "followups": generate_followups(text)
-    })
-
-@app.route("/api/records", methods=["POST"])
+@app.post("/api/records")
 @login_required
-@role_required("patient", "doctor", "admin")
 def save_record():
-    data = request.get_json()
+    data = payload()
+    if data.get("consent") is not True:
+        return jsonify(error="Please provide consent before saving this demo record."), 400
+    original = str(data.get("original","")).strip()
+    translation = str(data.get("translation","")).strip()
+    if not original or not translation:
+        return jsonify(error="Translate a patient statement before saving."), 400
     record_id = str(uuid.uuid4())
-    encrypted = encrypt_json({
-        "original": data.get("original"),
-        "translation": data.get("translation"),
-        "summary": data.get("summary"),
-        "consent": data.get("consent", False)
-    })
-
-    conn = db()
-    conn.execute(
-        """INSERT INTO records
-        (id, patient_id, doctor_id, original_text, detected_language, english_text,
-         summary, doctor_note, status, consent, encrypted_payload, sync_status, created_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (
-            record_id, current_user.id, None,
-            data.get("original"), data.get("detected_language"),
-            data.get("translation"), data.get("summary", ""),
-            "", "unconfirmed", int(data.get("consent", False)),
-            encrypted, "queued", datetime.utcnow().isoformat()
+    encrypted = cipher.encrypt(json.dumps({
+        "original": original[:5000], "translation": translation[:5000],
+        "detected_language": str(data.get("detected_language","unknown")),
+        "summary": str(data.get("summary",""))[:5000]
+    }).encode()).decode()
+    with get_db() as conn:
+        conn.execute(
+            "INSERT INTO records (id,patient_id,encrypted_payload,status,created_at) VALUES (?,?,?,?,?)",
+            (record_id,current_user.id,encrypted,"unconfirmed",datetime.now(timezone.utc).isoformat())
         )
-    )
-    conn.execute(
-        "INSERT INTO sync_queue VALUES (?,?,?,?)",
-        (str(uuid.uuid4()), record_id, "create", datetime.utcnow().isoformat())
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True, "record_id": record_id})
+    return jsonify(ok=True,record_id=record_id,status="unconfirmed")
 
-@app.route("/api/records", methods=["GET"])
+@app.get("/api/records")
 @login_required
 def get_records():
-    conn = db()
-    if current_user.role == "patient":
-        rows = conn.execute("SELECT * FROM records WHERE patient_id=?", (current_user.id,)).fetchall()
-    else:
-        rows = conn.execute("SELECT * FROM records ORDER BY created_at DESC").fetchall()
-    conn.close()
-    return jsonify([dict(r) for r in rows])
+    with get_db() as conn:
+        if current_user.role == "doctor":
+            rows = conn.execute("SELECT * FROM records ORDER BY created_at DESC LIMIT 100").fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM records WHERE patient_id=? ORDER BY created_at DESC", (current_user.id,)).fetchall()
+    output=[]
+    for row in rows:
+        try:
+            details=json.loads(cipher.decrypt(row["encrypted_payload"].encode()).decode())
+        except Exception:
+            details={"original":"[Unable to decrypt]","translation":""}
+        output.append({
+            "id":row["id"],"original":details.get("original",""),
+            "translation":details.get("translation",""),"status":row["status"],
+            "doctor_note":row["doctor_note"],"created_at":row["created_at"]
+        })
+    return jsonify(output)
 
-@app.route("/api/records/<record_id>/review", methods=["POST"])
+@app.post("/api/records/<record_id>/review")
 @login_required
-@role_required("doctor", "admin")
+@role_required("doctor")
 def review_record(record_id):
-    data = request.get_json()
-    conn = db()
-    conn.execute(
-        "UPDATE records SET doctor_note=?, status=? WHERE id=?",
-        (data.get("note", ""), data.get("status", "approved"), record_id)
-    )
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True})
+    data=payload()
+    status=str(data.get("status","reviewed"))
+    if status not in {"reviewed","needs_clarification"}:
+        return jsonify(error="Invalid review status."),400
+    with get_db() as conn:
+        cur=conn.execute("UPDATE records SET doctor_note=?,status=? WHERE id=?",
+                         (str(data.get("note",""))[:2000],status,record_id))
+    if cur.rowcount == 0:
+        return jsonify(error="Record not found."),404
+    return jsonify(ok=True)
 
-@app.route("/api/ocr", methods=["POST"])
+@app.post("/api/ocr")
 @login_required
 def ocr():
-    if "file" not in request.files:
-        return jsonify({"error": "No file uploaded"}), 400
-    file = request.files["file"]
-    path = os.path.join("uploads", file.filename)
-    file.save(path)
+    upload=request.files.get("file")
+    if not upload or not upload.filename:
+        return jsonify(error="Choose an image first."),400
+    if not upload.mimetype or not upload.mimetype.startswith("image/"):
+        return jsonify(error="Only image uploads are accepted."),400
     try:
-        text = pytesseract.image_to_string(Image.open(path))
-        return jsonify({"text": text.strip(), "language": "en"})
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+        image=Image.open(upload.stream)
+        image.verify()
+        upload.stream.seek(0)
+        image=Image.open(upload.stream).convert("RGB")
+        text=pytesseract.image_to_string(image).strip()
+        return jsonify(text=text, message="OCR extracts text only; verify it against the original image.")
+    except Exception:
+        return jsonify(error="Could not read this image. Check that it is a valid image and Tesseract is installed."),400
 
-@app.route("/api/sync", methods=["POST"])
-@login_required
-def sync():
-    conn = db()
-    rows = conn.execute("SELECT * FROM sync_queue").fetchall()
-    for row in rows:
-        conn.execute("UPDATE records SET sync_status='synced' WHERE id=?", (row["record_id"],))
-        conn.execute("DELETE FROM sync_queue WHERE id=?", (row["id"],))
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True, "synced": len(rows)})
-
-@app.route("/api/delete-data", methods=["POST"])
+@app.post("/api/delete-data")
 @login_required
 def delete_data():
-    conn = db()
-    if current_user.role == "patient":
-        conn.execute("DELETE FROM records WHERE patient_id=?", (current_user.id,))
-    else:
-        conn.execute("DELETE FROM records")
-    conn.execute("DELETE FROM sync_queue")
-    conn.commit()
-    conn.close()
-    return jsonify({"ok": True})
+    with get_db() as conn:
+        conn.execute("DELETE FROM records WHERE patient_id=?",(current_user.id,))
+    return jsonify(ok=True,message="Your records have been deleted.")
+
+@app.get("/health")
+def health():
+    return jsonify(status="ok",service="BharatVoice AI")
+
+@app.errorhandler(413)
+def too_large(_error):
+    return jsonify(error="Upload too large. Maximum request size is 8 MB."),413
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=5000, debug=True)
+    app.run(host="0.0.0.0",port=int(os.environ.get("PORT","5000")),debug=False)
