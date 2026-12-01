@@ -1,5 +1,6 @@
-.env
-.venv/
 __pycache__/
 *.pyc
-.streamlit/secrets.toml
+bharatvoice.db
+local_key.key
+venv/
+.env
