@@ -15,7 +15,6 @@ from langdetect import detect
 from PIL import Image
 import pytesseract
 from werkzeug.security import check_password_hash, generate_password_hash
-from werkzeug.utils import secure_filename
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -89,6 +88,7 @@ def init_db():
                 (str(uuid.uuid4()), os.environ.get("BOOTSTRAP_DOCTOR_NAME", "Demo Doctor"),
                  doctor_email, generate_password_hash(doctor_password), "doctor", "English")
             )
+    conn.close()
 init_db()
 
 class User(UserMixin):
